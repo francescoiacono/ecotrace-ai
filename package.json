@@ -12,7 +12,7 @@
     "build": "wxt build",
     "lint": "vp lint --deny-warnings",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && vp test run"
+    "test": "npm run build && wxt build --mode development && vp test run"
   },
   "overrides": {
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0"

@@ -1,6 +1,26 @@
 import { css } from "../../styled-system/css";
 
-export function Widget() {
+import type { Observation } from "../domain/contracts";
+import { Diagnostics } from "./Diagnostics";
+
+interface WidgetProps {
+  records: Observation[];
+  paused: boolean;
+  togglePause: () => void;
+  clear: () => void;
+}
+
+export function Widget({ records, paused, togglePause, clear }: WidgetProps) {
+  function exportMetadata() {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(records, null, 2)], { type: "application/json" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "ecotrace-observations.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   return (
     <details
       className={css({
@@ -13,6 +33,9 @@ export function Widget() {
         fontFamily: "system-ui, sans-serif",
         fontSize: "14px",
         lineHeight: "1.5",
+        maxHeight: "65vh",
+        overflowY: "auto",
+        overflowWrap: "anywhere",
         maxWidth: "min(264px, calc(100vw - 24px))",
       })}
     >
@@ -29,8 +52,26 @@ export function Widget() {
         EcoTrace AI
       </summary>
       <p className={css({ margin: "0", paddingInline: "3", paddingBottom: "3" })}>
-        Footprint estimates are unavailable. This version does not track requests or read messages.
+        Footprint estimates are unavailable.{" "}
+        {paused ? "Observation is paused." : "Observation is active in this tab."}
       </p>
+      <div className={css({ paddingInline: "3", paddingBottom: "3" })}>
+        <button type="button" onClick={togglePause}>
+          {paused ? "Resume observation" : "Pause observation"}
+        </button>
+        {records.length > 0 && (
+          <div>
+            <p>Recent attempts in this tab: {records.length}</p>
+            <button type="button" onClick={clear}>
+              Clear observations
+            </button>
+            <button type="button" onClick={exportMetadata}>
+              Export metadata
+            </button>
+          </div>
+        )}
+        {import.meta.env.MODE === "development" && <Diagnostics records={records} />}
+      </div>
     </details>
   );
 }

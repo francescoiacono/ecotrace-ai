@@ -3,6 +3,10 @@
 ## Scope and caveats
 EcoTrace AI estimates, not measures, the environmental impact of remote AI inference. The browser does not expose actual GPU power, hidden reasoning tokens, cache hit rates, hardware, electricity mix or cooling system. Visible conversation text is not equivalent to actual processed tokens. The first version deliberately prioritises transparent coverage over apparent precision.
 
+## Visible text heuristic (Phase 2)
+
+`visible-chars-v1` rounds visible character count divided by four up to the next integer. This is a rough size estimate based on OpenAI’s English-text guidance, accessed 2026-12-07. The implementation limits the heuristic to nonempty ASCII text. ASCII does not establish the language, and estimates for code and non-English text can be particularly inaccurate. Empty, non-ASCII or unavailable text has a null estimate. Counts exclude conversation history, hidden reasoning, tools and billing overhead. They do not feed any environmental calculation. [OpenAI token guidance](https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens)
+
 ## Baseline profile
 A June 2025 statement by Sam Altman reports a ChatGPT average of 0.34 Wh and 0.000085 US gallons of water per query (~0.322 mL using 3,785.411784 mL/US gallon). Source: https://blog.samaltman.com/the-gentle-singularity/
 

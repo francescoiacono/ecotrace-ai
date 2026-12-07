@@ -5,7 +5,7 @@
 A privacy-first browser extension that makes the estimated electricity, water and carbon footprint of AI conversations visible.
 
 ## Status
-Phase 1 provides an installable Chromium extension. On ChatGPT, expand **EcoTrace AI** to see the availability of footprint estimates. This release does not observe messages, calculate impacts, or store conversation history.
+Phase 2 observes newly submitted ChatGPT requests using the visible page. Expand **EcoTrace AI** to pause observation, clear recent attempts, or export their metadata. Each tab keeps up to 20 attempts in memory until reload. Footprint estimates are unavailable.
 
 ## MVP
 - ChatGPT text interactions observed locally in Chromium.
@@ -41,9 +41,16 @@ npx playwright install chromium
 npm test
 ```
 
-On Linux CI, use `npx playwright install --with-deps chromium` to install the browser's system libraries too. `npm test` builds the production extension and runs Vitest against that unpacked build in Chromium. The tests supply synthetic pages locally and cover site access, keyboard interaction, colors, a narrow viewport, and navigation between chats.
+On Linux CI, use `npx playwright install --with-deps chromium`. `npm test` builds the production and development extensions and exercises both in Chromium against synthetic pages.
 
-For a manual check, expand the disclosure using the keyboard, switch between chats, and confirm there is one collapsed widget after a path change. Check both system color schemes and a narrow window. On another origin, the widget should be absent.
+### Validate observations in ChatGPT
+
+1. Run `npx wxt build --mode development`, then load `.output/chrome-mv3-dev` unpacked in a separate Chromium profile. Enable only one EcoTrace build in that profile. Refresh ChatGPT and expand the **EcoTrace AI** widget inside the page.
+2. Open a conversation containing older messages. **Observation diagnostics** should stay empty. Send a new text prompt. Expand the attempt to see the conversation ID, observed model label when available, and rough visible token estimates. While the reply streams, check that the same attempt updates.
+3. Stop one response, regenerate another, and submit an edited prompt. Check the action and terminal state for each attempt. Navigate away during generation to check for an incomplete (`unknown`) attempt. A newly created chat can acquire a conversation ID while the first response is streaming.
+4. Pause observation and send another message. Resume and check that the paused interaction stays absent. **Export metadata** downloads the retained records as JSON. **Clear observations** discards them and cancels any active observation.
+
+The detailed diagnostic view is development-only. Timing runs from the observed action to the observed terminal event and includes browser and network delays. Unrecognized controls, missing identifiers, unsupported languages and ambiguous outcomes can leave fields unavailable or interactions untracked. See the [observation rules](docs/ARCHITECTURE.md).
 
 WXT 0.21.5 accepts Vite 8. The npm lockfile resolves WXT, the React plugin and Vite+ 1.9.0 to the same Vite 8.4.0 core. WXT owns development and extension packaging, including manifest generation. The project-local Vite+ CLI runs lint and Vitest. [WXT Vite configuration](https://wxt.dev/guide/essentials/config/vite.html) · [Vite+ local CLI](https://viteplus.dev/guide/local-cli)
 

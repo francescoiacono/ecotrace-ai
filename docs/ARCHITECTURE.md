@@ -1,10 +1,18 @@
 # Architecture
 
-## Phase 1 implementation
+## Extension shell
 
 Chromium injects `entrypoints/chatgpt.content/index.tsx` into the top-level ChatGPT page through a static HTTPS match. The content script attaches a Shadow DOM host to the body and renders `src/ui/Widget.tsx` with a bundled Panda stylesheet. The widget uses a native disclosure and keeps its controls outside ChatGPT's composer. On a pathname change, it unmounts the React root and mounts a fresh disclosure. WXT context invalidation removes the widget.
 
-`src/domain/contracts.ts` defines the observation metadata and per-metric estimate types for future phases. The foundation produces no records and has no background worker, storage or estimator. Chromium tests exercise the packaged content script against synthetic pages.
+## Phase 2 observation
+
+`src/platforms/chatgpt/observe.ts` listens for trusted composer actions and scoped edit/regenerate controls. On an action it snapshots existing message IDs, then watches DOM changes while the attempt is pending. A send or edit must match the submitted visible text. A regeneration must identify the preceding user turn. The adapter looks for generation UI and the adjacent assistant message with a fresh ID. Historical hydration or navigating to a different branch cannot start an attempt by itself.
+
+Each published attempt has one local ID throughout pending, streaming and terminal updates. A stop control or a streaming marker establishes generation. Completion requires a correlated response with visible output, the generation marker gone, and a response-level copy action. An observed stop yields `stopped`. Lost correlation, navigation away, pause, or two minutes without recognized progress leaves a published attempt `unknown`. An intent without evidence of inference expires untracked. The first send from `/` can follow its matching user turn onto a conversation route. Reload discards the tab session.
+
+`src/domain/contracts.ts` describes the emitted metadata. Input counts cover the newly submitted prompt (the original visible user turn for a regeneration). Output counts cover the rendered answer. A response model slug takes precedence over a recognizable visible model-picker label. The source is recorded and either field can be unavailable. Duration covers the observed action through termination, including interruption detection time. A model label cannot identify backend routing. DOM markers, English action labels, and stable IDs limit coverage.
+
+The content script upserts the latest 20 attempts by ID in tab memory. It releases the temporary draft after correlation or cancellation and reads rendered reply text only to derive metadata. Pause, clear and JSON export act on the current tab. Diagnostics compile into development builds. Durable extension-owned storage and environmental estimation are later phases.
 
 ## Planned structure
 

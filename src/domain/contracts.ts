@@ -2,7 +2,11 @@
 export interface Observation {
   attemptId: string;
   conversationId: string | null;
+  action: "send" | "edit" | "regenerate";
+  durationMs: number | null;
+  tokenMethod: "visible-chars-v1";
   provider: "chatgpt";
+  modelSource: "response" | "selector" | null;
   modelLabel: string | null;
   startedAtMs: number;
   endedAtMs: number | null;
