@@ -1,0 +1,11 @@
+node_modules/
+.output/
+.wxt/
+styled-system/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
