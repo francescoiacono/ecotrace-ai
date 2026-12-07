@@ -50,6 +50,18 @@ On Linux CI, use `npx playwright install --with-deps chromium`. `npm test` build
 3. Stop one response, regenerate another, and submit an edited prompt. Check the action and terminal state for each attempt. Navigate away during generation to check for an incomplete (`unknown`) attempt. A newly created chat can acquire a conversation ID while the first response is streaming.
 4. Pause observation and send another message. Resume and check that the paused interaction stays absent. **Export metadata** downloads the retained records as JSON. **Clear observations** discards them and cancels any active observation.
 
+If a send produces no observation, expand **Adapter debugging** and choose **Inspect current DOM**. This refreshes visible/total counts for the supported controls, message roles, IDs and text wrappers. After a test send, reopen the panel if navigation collapsed the widget. Check the following fields in order:
+
+| Field | What to check |
+| --- | --- |
+| Composer selector / Send button selectors | A visible match while the draft is ready to send. Enter and form submission can also start observation. |
+| Recognized trusted send events | A single gesture may produce both a click and a submit. These counters measure events, not requests. |
+| User correlation / New adjacent assistant | A fresh user turn must match the draft, followed by a fresh assistant ID. Missing wrappers and mismatched text have separate outcomes. |
+| Adapter state / generation and completion controls | A matched turn can still be waiting for a generation marker. The stop, streaming and completion flags retain the signals seen during the attempt. |
+| Last rejection / Last termination | These distinguish an ignored event, a duplicate, a route change, and expiry after two minutes without progress. |
+
+For a bug report, copy just the field names and values inside **Adapter debugging**. The panel reports counts, flags and fixed reasons. It excludes message text, DOM markup, attribute values, URLs and conversation identifiers. All inspection runs locally.
+
 The detailed diagnostic view is development-only. Timing runs from the observed action to the observed terminal event and includes browser and network delays. Unrecognized controls, missing identifiers, unsupported languages and ambiguous outcomes can leave fields unavailable or interactions untracked. See the [observation rules](docs/ARCHITECTURE.md).
 
 WXT 0.21.5 accepts Vite 8. The npm lockfile resolves WXT, the React plugin and Vite+ 1.9.0 to the same Vite 8.4.0 core. WXT owns development and extension packaging, including manifest generation. The project-local Vite+ CLI runs lint and Vitest. [WXT Vite configuration](https://wxt.dev/guide/essentials/config/vite.html) · [Vite+ local CLI](https://viteplus.dev/guide/local-cli)

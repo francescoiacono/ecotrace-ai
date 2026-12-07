@@ -1,6 +1,10 @@
+import type { AdapterDebug, Reason } from "./debug";
 import type { Observation } from "../../domain/contracts";
 import {
   composerSelector,
+  sendSelector,
+  formSendSelector,
+  copySelector,
   conversationId,
   editorText,
   estimateVisibleTokens,
@@ -28,7 +32,11 @@ interface Attempt {
 }
 
 // DOM signals vary by ChatGPT release. Missing evidence leaves the attempt incomplete.
-export function observeChatGPT(onObservation: (record: Observation) => void) {
+export function observeChatGPT(
+  onObservation: (record: Observation) => void,
+  instrumentation?: AdapterDebug,
+) {
+  const debug = import.meta.env.MODE === "development" ? instrumentation : undefined;
   const listeners = new AbortController();
   let active: Attempt | undefined;
   let paused = false;
@@ -47,14 +55,25 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
     onObservation({ ...a.record });
   }
 
-  function finish(status: Observation["status"]) {
+  function finish(status: "complete" | "unknown" | "stopped", reason: Reason = "None") {
     const a = active;
     active = undefined;
     observer.disconnect();
     clearTimeout(timer);
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
-    if (!a?.published) return;
+    if (!a) return;
+    debug?.end(
+      reason === "Inactivity timeout"
+        ? "Expired"
+        : status === "complete"
+          ? "Complete"
+          : status === "stopped"
+            ? "Stopped"
+            : "Incomplete",
+      reason,
+    );
+    if (!a.published) return;
     a.record.status = status;
     a.record.endedAtMs = Date.now();
     a.record.durationMs = Math.max(0, a.record.endedAtMs - a.record.startedAtMs);
@@ -63,7 +82,7 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
 
   function deadline() {
     clearTimeout(timer);
-    timer = window.setTimeout(() => finish("unknown"), 120_000);
+    timer = window.setTimeout(() => finish("unknown", "Inactivity timeout"), 120_000);
   }
 
   function scan() {
@@ -72,20 +91,39 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
     const list = messages();
     const id = conversationId(location.pathname);
     const promoting = a.path === "/" && id !== null;
-    if (location.pathname !== a.path && !promoting) return finish("unknown");
-    const candidates = list.filter((el) => {
-      if (el.dataset.messageAuthorRole !== "user") return false;
-      if (a.userId) return el.dataset.messageId === a.userId;
-      return (
-        (!a.before.has(el.dataset.messageId!) || el.dataset.messageId === a.editId) &&
-        messageText(el) === a.draft
-      );
-    });
-    if (candidates.length > 1) return finish("unknown");
+    if (location.pathname !== a.path && !promoting) return finish("unknown", "Route changed");
+    const users = list.filter(
+      (el) =>
+        el.dataset.messageAuthorRole === "user" &&
+        (a.userId
+          ? el.dataset.messageId === a.userId
+          : !a.before.has(el.dataset.messageId!) || el.dataset.messageId === a.editId),
+    );
+    let hasText = false;
+    const candidates = a.userId
+      ? users
+      : users.filter((el) => {
+          const text = messageText(el);
+          hasText ||= !!text;
+          return text === a.draft;
+        });
+    const stopVisible = visible(document.querySelector<HTMLElement>(stopSelector));
+    if (stopVisible) debug?.update({ stop: true });
+    if (candidates.length > 1) {
+      debug?.update({ user: "Ambiguous" });
+      return finish("unknown", "Multiple matching users");
+    }
     if (promoting) a.path = location.pathname;
     const user = candidates[0];
     if (!user) {
-      if (a.userId && a.published) finish("unknown");
+      debug?.update({
+        user: !users.length
+          ? "No new user with ID"
+          : hasText
+            ? "Draft did not match"
+            : "Text wrapper missing or empty",
+      });
+      if (a.userId && a.published) finish("unknown", "Correlated user disappeared");
       return;
     }
     a.userId = user.dataset.messageId!;
@@ -97,17 +135,30 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
       next?.dataset.messageAuthorRole === "assistant" && !a.before.has(next.dataset.messageId!)
         ? next
         : undefined;
-    if (a.responseId && reply?.dataset.messageId !== a.responseId) return finish("unknown");
-    const generating =
-      visible(document.querySelector<HTMLElement>(stopSelector)) ||
-      !!reply?.querySelector(".result-streaming") ||
-      !!reply?.matches(".result-streaming");
+    if (a.responseId && reply?.dataset.messageId !== a.responseId)
+      return finish("unknown", "Assistant identity changed");
+    const marker =
+      !!reply?.querySelector(".result-streaming") || !!reply?.matches(".result-streaming");
+    const generating = stopVisible || marker;
+    const turn = reply?.closest(turnSelector);
+    const copy = !!turn?.querySelector(copySelector);
+    debug?.update({
+      user: "Matched",
+      assistant: !!reply,
+      ...(marker && { streamingMarker: true }),
+      ...(copy && { copy: true }),
+      stage:
+        !a.sawGeneration && !generating
+          ? "Waiting for generation"
+          : reply
+            ? "Streaming"
+            : "Waiting for assistant",
+    });
     a.sawGeneration ||= generating;
     if (!a.sawGeneration) return;
     if (!a.published) publish(a);
     if (!reply) return;
     a.responseId = reply.dataset.messageId!;
-    const turn = reply.closest(turnSelector);
     const unsupported = [user, reply].some((el) =>
       el.querySelector(
         'img, audio, video, canvas, [data-testid*="attachment"], [data-testid*="tool-call"]',
@@ -140,24 +191,23 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
       deadline();
     }
     if (turn?.querySelector('[role="alert"], [data-testid="conversation-turn-error"]'))
-      return finish("unknown");
-    if (
-      !generating &&
-      output &&
-      turn?.querySelector('button[data-testid="copy-turn-action-button"]')
-    )
-      finish("complete");
+      return finish("unknown", "Response error");
+    if (!generating && output && copy) finish("complete");
   }
 
   function start(action: Observation["action"], input: string, source?: HTMLElement) {
-    if (paused || !input || (location.pathname !== "/" && !conversationId(location.pathname)))
-      return;
-    if (visible(document.querySelector<HTMLElement>(stopSelector))) return;
+    if (paused) return;
+    if (!input) return debug?.reject("Empty draft");
+    if (location.pathname !== "/" && !conversationId(location.pathname))
+      return debug?.reject("Unsupported route");
+    if (visible(document.querySelector<HTMLElement>(stopSelector)))
+      return debug?.reject("Generation already active");
     if (active) {
-      // A keyboard send may also dispatch a click and a submit before the DOM changes.
-      if (active.record.action === action && active.draft === input && !active.published) return;
-      finish("unknown");
+      if (active.record.action === action && active.draft === input && !active.published)
+        return debug?.reject("Duplicate intent");
+      finish("unknown", "Replaced by another intent");
     }
+    debug?.begin();
     const modelLabel = selectedModel();
     active = {
       path: location.pathname,
@@ -211,6 +261,7 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
   function action(event: Event) {
     if (paused || !event.isTrusted || !(event.target instanceof Element)) return;
     const target = event.target;
+    if (target.closest("ecotrace-widget")) return;
     const button = target.closest<HTMLElement>('button,[role="menuitem"]');
     if (event.type === "click" && button && !button.closest(messageSelector)) {
       if (button.matches(stopSelector)) {
@@ -233,6 +284,7 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
         const origin = turn || (trigger && trigger.closest(turnSelector));
         const previous = origin && userBefore(origin);
         if (previous) start("regenerate", messageText(previous), previous);
+        else debug?.reject("No matching user turn for retry");
         return;
       }
     }
@@ -247,40 +299,70 @@ export function observeChatGPT(onObservation: (record: Observation) => void) {
         return;
       }
     }
-    const composer = document.querySelector<HTMLElement>(composerSelector);
-    if (!visible(composer)) return;
-    if (event instanceof KeyboardEvent) {
-      if (
-        !composer.contains(target) ||
-        event.key !== "Enter" ||
-        event.shiftKey ||
-        event.altKey ||
-        event.isComposing ||
-        event.repeat
-      )
-        return;
-    } else if (event.type === "submit") {
-      if (!target.contains(composer)) return;
-    } else if (
-      !button?.matches('button[data-testid="send-button"], button[aria-label="Send prompt" i]') ||
-      button.closest(messageSelector)
+    const kind = event.type === "keydown" ? "Enter" : event.type === "submit" ? "Submit" : "Click";
+    if (
+      event instanceof KeyboardEvent &&
+      (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || event.repeat)
     )
       return;
+    // Observe only Enter in editors and button activations. Never collect typed keys.
+    if (
+      kind === "Enter" &&
+      !target.closest('textarea,[contenteditable="true"],' + composerSelector)
+    )
+      return;
+    if (kind === "Click" && (!button || button.closest(messageSelector))) return;
+    if (
+      kind === "Click" &&
+      !button?.matches(sendSelector + "," + formSendSelector) &&
+      !button?.closest("form")
+    ) {
+      debug?.event(kind, false);
+      return;
+    }
+    const form = target.closest("form");
+    const editors = [...(form ?? document).querySelectorAll<HTMLElement>(composerSelector)].filter(
+      visible,
+    );
+    const composer =
+      kind === "Enter"
+        ? editors.find((el) => el.contains(target))
+        : editors.length === 1
+          ? editors[0]
+          : undefined;
+    if (!composer) {
+      debug?.event(kind, false);
+      return debug?.reject(
+        editors.length > 1 ? "Multiple visible composers" : "No visible supported composer",
+      );
+    }
+    if (
+      kind === "Click" &&
+      !button?.matches(sendSelector) &&
+      !(form && button?.matches(formSendSelector))
+    ) {
+      debug?.event(kind, false);
+      return debug?.reject("Unrecognized send control");
+    }
+    debug?.event(kind, true);
     start("send", editorText(composer));
   }
 
   for (const type of ["click", "keydown", "submit"])
     document.addEventListener(type, action, { capture: true, signal: listeners.signal });
-  window.addEventListener("pagehide", () => finish("unknown"), { signal: listeners.signal });
+  window.addEventListener("pagehide", () => finish("unknown", "Page closed"), {
+    signal: listeners.signal,
+  });
   return {
     navigate: scan,
     setPaused(value: boolean) {
       paused = value;
-      if (value) finish("unknown");
+      if (value) finish("unknown", "Observation paused");
+      debug?.update({ stage: value ? "Paused" : "Idle" });
     },
     dispose() {
       listeners.abort();
-      finish("unknown");
+      finish("unknown", "Adapter disposed");
     },
   };
 }

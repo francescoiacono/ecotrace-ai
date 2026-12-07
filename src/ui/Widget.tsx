@@ -3,14 +3,17 @@ import { css } from "../../styled-system/css";
 import type { Observation } from "../domain/contracts";
 import { Diagnostics } from "./Diagnostics";
 
+import type { AdapterDebug } from "../platforms/chatgpt/debug";
+
 interface WidgetProps {
+  debug: AdapterDebug | undefined;
   records: Observation[];
   paused: boolean;
   togglePause: () => void;
   clear: () => void;
 }
 
-export function Widget({ records, paused, togglePause, clear }: WidgetProps) {
+export function Widget({ debug, records, paused, togglePause, clear }: WidgetProps) {
   function exportMetadata() {
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(records, null, 2)], { type: "application/json" }),
@@ -70,7 +73,9 @@ export function Widget({ records, paused, togglePause, clear }: WidgetProps) {
             </button>
           </div>
         )}
-        {import.meta.env.MODE === "development" && <Diagnostics records={records} />}
+        {import.meta.env.MODE === "development" && debug && (
+          <Diagnostics records={records} debug={debug} />
+        )}
       </div>
     </details>
   );

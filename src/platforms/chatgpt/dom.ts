@@ -1,4 +1,9 @@
-export const composerSelector = '#prompt-textarea, textarea[data-testid="prompt-textarea"]';
+export const composerSelector =
+  '#prompt-textarea, textarea[data-testid="prompt-textarea"], textarea#mobile-composer-prompt[name="prompt"]';
+export const sendSelector = 'button[data-testid="send-button"], button[aria-label="Send prompt" i]';
+export const formSendSelector = 'button[type="submit"][aria-label="Send message" i]';
+export const copySelector = 'button[data-testid="copy-turn-action-button"]';
+export const textSelector = ".markdown, .whitespace-pre-wrap";
 export const messageSelector = "[data-message-author-role][data-message-id]";
 export const turnSelector = '[data-testid^="conversation-turn-"], article[data-turn]';
 export const stopSelector =
@@ -17,9 +22,7 @@ export function conversationId(path: string) {
 }
 
 export function messageText(element: HTMLElement) {
-  const parts = [
-    ...element.querySelectorAll<HTMLElement>(".markdown, .whitespace-pre-wrap"),
-  ].filter(visible);
+  const parts = [...element.querySelectorAll<HTMLElement>(textSelector)].filter(visible);
   // Some preformatted descendants are themselves inside the markdown wrapper.
   return parts
     .filter((part) => !parts.some((parent) => parent !== part && parent.contains(part)))

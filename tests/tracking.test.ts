@@ -24,7 +24,7 @@ afterAll(async () => {
 beforeEach(async () => {
   page = await context.newPage();
   await page.goto("https://chatgpt.com/");
-  await page.locator("ecotrace-widget summary").click();
+  await page.locator("ecotrace-widget summary").first().click();
 });
 afterEach(async () => {
   await page.close();
@@ -102,7 +102,7 @@ it("ignores hydration and unrelated turns; upserts streamed text, model and timi
 
 it("separates regeneration and confirmed edits, stops partial replies, and closes interrupted attempts on navigation", async () => {
   await page.goto("https://chatgpt.com/c/first");
-  await page.locator("ecotrace-widget summary").click();
+  await page.locator("ecotrace-widget summary").first().click();
   await append(turn("user", "u", "Old draft") + turn("assistant", "a", "Old reply", regen));
   await page.getByText("Try again").click();
   await page
@@ -158,6 +158,9 @@ it("keeps diagnostics out of the production script and defines heuristic boundar
   expect(readFileSync(".output/chrome-mv3/content-scripts/chatgpt.js", "utf8")).not.toContain(
     "Observation diagnostics",
   );
+  expect(readFileSync(".output/chrome-mv3/content-scripts/chatgpt.js", "utf8")).not.toMatch(
+    /Adapter debugging|Recognized trusted send events|Inspect current DOM/,
+  );
   expect(estimateVisibleTokens("hello")).toBe(2);
   expect(estimateVisibleTokens("")).toBeNull();
   expect(estimateVisibleTokens("你好")).toBeNull();
@@ -204,4 +207,72 @@ it("marks a streaming error incomplete even when the turn also exposes a copy ac
     }, copy);
   await status("send · unknown").waitFor();
   expect((await records())[0].modelLabel).toBeNull();
+});
+
+function debugField(label: string) {
+  return page
+    .locator("ecotrace-widget dt")
+    .filter({ hasText: new RegExp("^" + label + "$") })
+    .locator("+ dd");
+}
+
+it("recognizes the observed signed-out composer and reports each correlation gate without content", async () => {
+  await page.locator("form").evaluate((form) => {
+    form.innerHTML =
+      '<textarea hidden id="prompt-textarea"></textarea><textarea id="mobile-composer-prompt" name="prompt"></textarea><button type="submit" aria-label="Send message">Send</button>';
+  });
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.getByRole("button", { name: "Inspect current DOM" }).click();
+  expect(await debugField("Composer selector").innerText()).toBe("1 visible / 2 matched");
+  expect(await debugField("Send button selectors").innerText()).toBe("1 visible / 1 matched");
+  await page.locator("#mobile-composer-prompt").fill("private-synthetic-prompt");
+  await page.getByRole("button", { name: "Send message" }).click();
+  expect(await debugField("Recognized trusted send events").innerText()).toBe(
+    "Enter 0, click 1, submit 1",
+  );
+  expect(await debugField("Adapter state").innerText()).toBe("Waiting for user");
+  await append(
+    turn("user", "synthetic-user", "private-synthetic-prompt") +
+      turn("assistant", "synthetic-assistant", "private-synthetic-reply", copy),
+  );
+  await expect.poll(() => debugField("Adapter state").innerText()).toBe("Waiting for generation");
+  expect(await debugField("User correlation").innerText()).toBe("Matched");
+  expect(await debugField("New adjacent assistant").innerText()).toBe("true");
+  expect(await debugField("Completion control observed").innerText()).toBe("true");
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+  await append(stop);
+  await status("send · streaming").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  expect(await debugField("Stop control observed").innerText()).toBe("true");
+  expect(await debugField("Adapter state").innerText()).toBe("Complete");
+  const panel = page
+    .locator("ecotrace-widget details")
+    .filter({ has: page.getByRole("button", { name: "Inspect current DOM" }) })
+    .last();
+  expect(await panel.textContent()).not.toMatch(
+    /private-synthetic|synthetic-user|synthetic-assistant/,
+  );
+});
+
+it("explains unmatched controls and expires an uncorrelated trusted intent", async () => {
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.locator("textarea").evaluate((el) => el.removeAttribute("id"));
+  await page.locator("textarea").fill("private-unknown");
+  await page.locator("textarea").press("Enter");
+  expect(await debugField("Last rejection").innerText()).toBe("No visible supported composer");
+  expect(await debugField("Last trusted candidate").innerText()).toBe(
+    "Enter (unmatched candidate)",
+  );
+  await page.locator("textarea").evaluate((el) => (el.id = "prompt-textarea"));
+  await send("private-expected");
+  await append(turn("user", "synthetic-id", "private-mismatch"));
+  await expect.poll(() => debugField("User correlation").innerText()).toBe("Draft did not match");
+  const session = await context.newCDPSession(page);
+  await session.send("Emulation.setVirtualTimePolicy", { policy: "advance", budget: 125000 });
+  await expect.poll(() => debugField("Adapter state").textContent()).toBe("Expired");
+  expect(await debugField("Last termination").textContent()).toBe(
+    "Inactivity timeout · Waiting for user",
+  );
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
 });

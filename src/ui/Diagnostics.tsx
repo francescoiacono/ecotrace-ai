@@ -1,10 +1,37 @@
 import type { Observation } from "../domain/contracts";
 
-export function Diagnostics({ records }: { records: Observation[] }) {
+import type { AdapterDebug } from "../platforms/chatgpt/debug";
+
+export function Diagnostics({ records, debug }: { records: Observation[]; debug: AdapterDebug }) {
+  const report = debug.snapshot();
   return (
     <section aria-label="Observation diagnostics">
       <strong>Observation diagnostics</strong>
-      {records.length === 0 && <p>Waiting for a new request.</p>}
+      <details
+        onToggle={(event) => {
+          if (event.currentTarget.open) debug.refresh();
+        }}
+      >
+        <summary>Adapter debugging</summary>
+        <button type="button" onClick={debug.refresh}>
+          Inspect current DOM
+        </button>
+        <dl>
+          {Object.entries(report).map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{String(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+      {records.length === 0 && (
+        <p>
+          {report["Adapter state"] === "Idle"
+            ? "Waiting for a new request."
+            : "No published attempts yet. See Adapter debugging."}
+        </p>
+      )}
       {records
         .slice()
         .reverse()
