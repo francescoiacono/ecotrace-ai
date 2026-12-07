@@ -1,5 +1,9 @@
-export const composerSelector =
-  '#prompt-textarea, textarea[data-testid="prompt-textarea"], textarea#mobile-composer-prompt[name="prompt"]';
+export const composerSelector = [
+  "#prompt-textarea",
+  'textarea[data-testid="prompt-textarea"]',
+  'textarea#mobile-composer-prompt[name="prompt"]',
+  'form div.ProseMirror[contenteditable="true"][role="textbox"][aria-label]:is(main *, [role="main"] *)',
+].join(", ");
 export const sendSelector = 'button[data-testid="send-button"], button[aria-label="Send prompt" i]';
 export const formSendSelector = 'button[type="submit"][aria-label="Send message" i]';
 export const copySelector = 'button[data-testid="copy-turn-action-button"]';

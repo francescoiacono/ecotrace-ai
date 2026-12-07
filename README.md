@@ -60,6 +60,8 @@ If a send produces no observation, expand **Adapter debugging** and choose **Ins
 | Adapter state / generation and completion controls | A matched turn can still be waiting for a generation marker. The stop, streaming and completion flags retain the signals seen during the attempt. |
 | Last rejection / Last termination | These distinguish an ignored event, a duplicate, a route change, and expiry after two minutes without progress. |
 
+If Enter is recognized but user and assistant role counts are zero, choose **Inspect current DOM** after the reply appears. **Text wrapper paths** lists up to four distinct structures around visible text wrappers using only standard tag names and fixed marker names. It can help diagnose missing message boundaries without copying the chat.
+
 For a bug report, copy just the field names and values inside **Adapter debugging**. The panel reports counts, flags and fixed reasons. It excludes message text, DOM markup, attribute values, URLs and conversation identifiers. All inspection runs locally.
 
 The detailed diagnostic view is development-only. Timing runs from the observed action to the observed terminal event and includes browser and network delays. Unrecognized controls, missing identifiers, unsupported languages and ambiguous outcomes can leave fields unavailable or interactions untracked. See the [observation rules](docs/ARCHITECTURE.md).

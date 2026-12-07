@@ -276,3 +276,38 @@ it("explains unmatched controls and expires an uncorrelated trusted intent", asy
   );
   expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
 });
+
+it("recognizes Enter in the reported ProseMirror composer and waits for identifiable turns", async () => {
+  await page.evaluate(() => {
+    document.querySelector("form")!.remove();
+    const editor =
+      '<div class="ProseMirror" role="textbox" aria-label="Synthetic editor" contenteditable="true"></div>';
+    document.querySelector("main")!.innerHTML =
+      "<form>" +
+      editor +
+      "<textarea hidden></textarea>" +
+      '<button type="button">One</button>'.repeat(4) +
+      '</form><div class="markdown">Synthetic history</div>';
+    document.body.insertAdjacentHTML("afterbegin", "<aside><form>" + editor + "</form></aside>");
+  });
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.getByRole("button", { name: "Inspect current DOM" }).click();
+  expect(await debugField("Composer selector").innerText()).toBe("1 visible / 1 matched");
+  expect(await debugField("Send button selectors").innerText()).toBe("0 visible / 0 matched");
+  expect(await debugField("Text wrapper paths").innerText()).toContain("div.markdown ← main");
+  expect(await debugField("Text wrapper paths").innerText()).not.toContain("Synthetic history");
+  const unrelated = page.locator('aside [role="textbox"]');
+  await unrelated.fill("Synthetic note");
+  await unrelated.press("Enter");
+  expect(await debugField("Adapter state").innerText()).toBe("Idle");
+  const editor = page.locator('main [role="textbox"]');
+  await editor.fill("Synthetic prompt");
+  await editor.press("Enter");
+  expect(await debugField("Recognized trusted send events").innerText()).toBe(
+    "Enter 1, click 0, submit 0",
+  );
+  await append('<div class="markdown">Synthetic unlabelled reply</div>');
+  await expect.poll(() => debugField("User correlation").innerText()).toBe("No new user with ID");
+  expect(await debugField("Adapter state").innerText()).toBe("Waiting for user");
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+});

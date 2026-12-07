@@ -68,6 +68,41 @@ function counts(selector: string) {
   return `${nodes.filter(visible).length} visible / ${nodes.length} matched`;
 }
 
+// Report structural landmarks around known text wrappers without copying page strings.
+function wrapperPaths() {
+  const paths = new Set<string>();
+  for (const node of document.querySelectorAll<HTMLElement>(textSelector)) {
+    if (!visible(node)) continue;
+    const levels: string[] = [];
+    for (let el: Element | null = node; el && levels.length < 12; el = el.parentElement) {
+      const tag = el.localName;
+      const parts = [
+        /^(div|section|article|main|p|span|li|ol|ul|body)$/.test(tag) ? tag : "element",
+      ];
+      if (el.matches(".markdown")) parts.push(".markdown");
+      if (el.matches(".whitespace-pre-wrap")) parts.push(".whitespace-pre-wrap");
+      for (const attr of [
+        "data-testid",
+        "data-turn",
+        "data-message-id",
+        "data-message-author-role",
+        "aria-label",
+        "aria-labelledby",
+      ]) {
+        if (el.hasAttribute(attr)) parts.push("[" + attr + "]");
+      }
+      for (const role of ["user", "assistant"]) {
+        if (el.getAttribute("data-turn") === role) parts.push("(" + role + ")");
+      }
+      levels.push(parts.join(""));
+      if (el.matches('main, [role="main"], body')) break;
+    }
+    paths.add(levels.join(" ← "));
+    if (paths.size === 4) break;
+  }
+  return [...paths].join("\n") || "No visible wrappers";
+}
+
 // Only fixed field names, counts and enumerated decisions cross into the debugging UI.
 export function createDebug(onChange: () => void) {
   let trace = { ...initial };
@@ -88,9 +123,11 @@ export function createDebug(onChange: () => void) {
     };
   }
   let dom = inspect();
+  let paths = "Select Inspect current DOM";
   return {
     refresh() {
       dom = inspect();
+      paths = wrapperPaths();
       onChange();
     },
     begin() {
@@ -121,6 +158,7 @@ export function createDebug(onChange: () => void) {
     snapshot() {
       return {
         ...dom,
+        "Text wrapper paths": paths,
         "Recognized trusted send events": `Enter ${sends.Enter}, click ${sends.Click}, submit ${sends.Submit}`,
         "Last trusted candidate": lastEvent,
         "Adapter state": trace.stage,
