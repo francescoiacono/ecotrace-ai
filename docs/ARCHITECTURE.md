@@ -1,5 +1,13 @@
 # Architecture
 
+## Phase 1 implementation
+
+Chromium injects `entrypoints/chatgpt.content/index.tsx` into the top-level ChatGPT page through a static HTTPS match. The content script attaches a Shadow DOM host to the body and renders `src/ui/Widget.tsx` with a bundled Panda stylesheet. The widget uses a native disclosure and keeps its controls outside ChatGPT's composer. On a pathname change, it unmounts the React root and mounts a fresh disclosure. WXT context invalidation removes the widget.
+
+`src/domain/contracts.ts` defines the observation metadata and per-metric estimate types for future phases. The foundation produces no records and has no background worker, storage or estimator. Chromium tests exercise the packaged content script against synthetic pages.
+
+## Planned structure
+
 Proposed layout (adapt to WXT conventions):
 
 ```
