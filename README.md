@@ -60,7 +60,7 @@ If a send produces no observation, expand **Adapter debugging** and choose **Ins
 | Adapter state / generation and completion controls | A matched turn can still be waiting for a generation marker. The stop, streaming and completion flags retain the signals seen during the attempt. |
 | Last rejection / Last termination | These distinguish an ignored event, a duplicate, a route change, and expiry after two minutes without progress. |
 
-If Enter is recognized but user and assistant role counts are zero, choose **Inspect current DOM** after the reply appears. **Text wrapper paths** lists up to four distinct structures around visible text wrappers using only standard tag names and fixed marker names. It can help diagnose missing message boundaries without copying the chat.
+On a layout with zero role and ID matches, a new matching prompt can appear as **send · submitted**. If the following text block grows visibly, the record updates to **send · streaming** with its evidence labelled. A static unlabelled reply leaves output tokens unavailable. If submission is still missing, choose **Inspect current DOM** after the reply appears. **Text wrapper paths** lists up to four distinct structures around visible text wrappers using only standard tag names and fixed marker names. It can help diagnose missing message boundaries without copying the chat.
 
 For a bug report, copy just the field names and values inside **Adapter debugging**. The panel reports counts, flags and fixed reasons. It excludes message text, DOM markup, attribute values, URLs and conversation identifiers. All inspection runs locally.
 

@@ -307,7 +307,75 @@ it("recognizes Enter in the reported ProseMirror composer and waits for identifi
     "Enter 1, click 0, submit 0",
   );
   await append('<div class="markdown">Synthetic unlabelled reply</div>');
-  await expect.poll(() => debugField("User correlation").innerText()).toBe("No new user with ID");
+  await expect
+    .poll(() => debugField("User correlation").innerText())
+    .toBe("Waiting for composer to clear");
   expect(await debugField("Adapter state").innerText()).toBe("Waiting for user");
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+});
+
+async function setupUnlabelledConversation() {
+  await page.evaluate(() => {
+    document.querySelector("form")!.remove();
+    document.querySelector("main")!.innerHTML =
+      '<div class="whitespace-pre-wrap">Repeated prompt</div><form><div class="ProseMirror" contenteditable="true" role="textbox" aria-label="Synthetic input"></div></form>';
+  });
+  const editor = page.getByRole("textbox");
+  await editor.fill("Repeated prompt");
+  await editor.press("Enter");
+  return editor;
+}
+
+it("correlates an ID-less echoed send once and distinguishes static text from observed growth", async () => {
+  const editor = await setupUnlabelledConversation();
+  await editor.fill("");
+  await append(
+    '<div class="whitespace-pre-wrap"><span class="whitespace-pre-wrap">Repeated prompt</span></div><div class="whitespace-pre-wrap">First</div>',
+  );
+  await status("send · submitted").waitFor();
+  expect(await records()).toMatchObject([
+    { evidence: "visible-submission", visibleOutputTokensEstimate: null },
+  ]);
+  await page
+    .locator("main > div.whitespace-pre-wrap")
+    .last()
+    .evaluate((el) => el.append(" part"));
+  await status("send · streaming").waitFor();
+  const [record] = await records();
+  expect(record).toMatchObject({
+    evidence: "visible-text-growth",
+    visibleOutputTokensEstimate: 3,
+    endedAtMs: null,
+  });
+  await page.evaluate(() => history.pushState(null, "", "/settings"));
+  await status("send · unknown").waitFor({ state: "attached" });
+  await page
+    .locator("ecotrace-widget details")
+    .first()
+    .evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+  const output = await records();
+  expect(output).toHaveLength(1);
+  expect(output[0]).toMatchObject({
+    attemptId: record.attemptId,
+    status: "unknown",
+    durationMs: null,
+  });
+  expect(JSON.stringify(output)).not.toMatch(/Repeated prompt|First part/);
+});
+
+it("does not reuse rehydrated history, including identical prompt text, for an ID-less send", async () => {
+  const editor = await setupUnlabelledConversation();
+  await editor.fill("");
+  await page
+    .locator("main > .whitespace-pre-wrap")
+    .evaluate((el) => el.replaceWith(el.cloneNode(true)));
+  await append(
+    '<div class="whitespace-pre-wrap">Repeated prompt</div><div class="whitespace-pre-wrap">Historical reply</div>',
+  );
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
 });

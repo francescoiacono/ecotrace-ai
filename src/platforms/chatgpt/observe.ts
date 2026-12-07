@@ -1,3 +1,4 @@
+import { watchVisibleSend } from "./visible-turns";
 import type { AdapterDebug, Reason } from "./debug";
 import type { Observation } from "../../domain/contracts";
 import {
@@ -29,6 +30,7 @@ interface Attempt {
   sawGeneration: boolean;
   published: boolean;
   outputLength: number;
+  visibleSend?: ReturnType<typeof watchVisibleSend>;
 }
 
 // DOM signals vary by ChatGPT release. Missing evidence leaves the attempt incomplete.
@@ -76,7 +78,11 @@ export function observeChatGPT(
     if (!a.published) return;
     a.record.status = status;
     a.record.endedAtMs = Date.now();
-    a.record.durationMs = Math.max(0, a.record.endedAtMs - a.record.startedAtMs);
+    a.record.durationMs =
+      a.record.evidence === "visible-submission" ||
+      (a.record.evidence === "visible-text-growth" && status === "unknown")
+        ? null
+        : Math.max(0, a.record.endedAtMs - a.record.startedAtMs);
     publish(a);
   }
 
@@ -116,6 +122,47 @@ export function observeChatGPT(
     if (promoting) a.path = location.pathname;
     const user = candidates[0];
     if (!user) {
+      // Stable role/ID turns take priority. Restrict the fallback to an ID-less transcript.
+      if (a.visibleSend && !list.length && !a.before.size && !a.userId) {
+        if (promoting && !a.visibleSend.user && !a.visibleSend.editorConnected)
+          a.visibleSend = undefined;
+        const match = a.visibleSend?.scan(a.draft);
+        if (match === "lost") {
+          a.visibleSend = undefined;
+          debug?.reject("Visible turn identity changed");
+          if (a.published) return finish("unknown", "Visible turn identity changed");
+        } else if (typeof match === "string") {
+          debug?.update({ user: match });
+          return;
+        } else if (match) {
+          a.draft = "";
+          const evidence = match.growing ? "visible-text-growth" : "visible-submission";
+          const tokens = match.growing ? estimateVisibleTokens(match.output) : null;
+          if (
+            !a.published ||
+            a.record.conversationId !== id ||
+            a.record.evidence !== evidence ||
+            a.outputLength !== match.output.length ||
+            a.record.visibleOutputTokensEstimate !== tokens
+          ) {
+            a.record.conversationId = id;
+            a.record.evidence = evidence;
+            a.record.status = match.growing ? "streaming" : "submitted";
+            a.record.visibleOutputTokensEstimate = tokens;
+            a.outputLength = match.output.length;
+            publish(a);
+            deadline();
+          }
+          debug?.update({
+            user: "Matched visible draft",
+            stage: match.growing ? "Streaming" : "Submission observed",
+            following: match.following,
+          });
+          return;
+        }
+      }
+      if (a.visibleSend?.user && a.published)
+        return finish("unknown", "Visible turn identity changed");
       debug?.update({
         user: !users.length
           ? "No new user with ID"
@@ -210,6 +257,7 @@ export function observeChatGPT(
     debug?.begin();
     const modelLabel = selectedModel();
     active = {
+      visibleSend: source && action === "send" ? watchVisibleSend(source) : undefined,
       path: location.pathname,
       draft: input,
       before: new Set(
@@ -232,6 +280,7 @@ export function observeChatGPT(
         endedAtMs: null,
         durationMs: null,
         status: "pending",
+        evidence: "generation-control",
         modelLabel,
         modelSource: modelLabel ? "selector" : null,
         modality: "unknown",
@@ -345,7 +394,7 @@ export function observeChatGPT(
       return debug?.reject("Unrecognized send control");
     }
     debug?.event(kind, true);
-    start("send", editorText(composer));
+    start("send", editorText(composer), composer);
   }
 
   for (const type of ["click", "keydown", "submit"])

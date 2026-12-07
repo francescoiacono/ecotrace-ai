@@ -41,6 +41,14 @@ export function Diagnostics({ records, debug }: { records: Observation[]; debug:
               {record.action} · {record.status}
             </summary>
             <dl>
+              <dt>Observation evidence</dt>
+              <dd>
+                {record.evidence === "visible-submission"
+                  ? "Submitted draft appeared in the conversation"
+                  : record.evidence === "visible-text-growth"
+                    ? "Following unlabelled text grew on screen"
+                    : "Generation control or marker"}
+              </dd>
               <dt>Attempt</dt>
               <dd>{record.attemptId}</dd>
               <dt>Conversation</dt>
@@ -53,7 +61,13 @@ export function Diagnostics({ records, debug }: { records: Observation[]; debug:
               <dt>Started</dt>
               <dd>{new Date(record.startedAtMs).toISOString()}</dd>
               <dt>Observed duration</dt>
-              <dd>{record.durationMs === null ? "In progress" : `${record.durationMs} ms`}</dd>
+              <dd>
+                {record.durationMs === null
+                  ? record.endedAtMs === null
+                    ? "In progress"
+                    : "Unavailable"
+                  : `${record.durationMs} ms`}
+              </dd>
               <dt>Modality</dt>
               <dd>{record.modality}</dd>
               <dt>Estimated visible input tokens</dt>

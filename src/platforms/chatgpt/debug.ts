@@ -10,6 +10,7 @@ import {
 
 type Stage =
   | "Idle"
+  | "Submission observed"
   | "Waiting for user"
   | "Waiting for generation"
   | "Waiting for assistant"
@@ -33,6 +34,7 @@ export type Reason =
   | "Multiple matching users"
   | "Correlated user disappeared"
   | "Assistant identity changed"
+  | "Visible turn identity changed"
   | "Response error"
   | "Replaced by another intent"
   | "Observation paused"
@@ -43,12 +45,18 @@ export type SendEvent = "Enter" | "Click" | "Submit";
 interface Trace {
   stage: Stage;
   user:
+    | "Waiting for new visible text block"
+    | "Waiting for unique visible composer"
+    | "Waiting for composer to clear"
+    | "New visible block differs from draft"
+    | "Matched visible draft"
     | "Not checked"
     | "No new user with ID"
     | "Text wrapper missing or empty"
     | "Draft did not match"
     | "Matched"
     | "Ambiguous";
+  following: boolean;
   assistant: boolean;
   stop: boolean;
   streamingMarker: boolean;
@@ -57,6 +65,7 @@ interface Trace {
 const initial: Trace = {
   stage: "Idle",
   user: "Not checked",
+  following: false,
   assistant: false,
   stop: false,
   streamingMarker: false,
@@ -163,6 +172,7 @@ export function createDebug(onChange: () => void) {
         "Last trusted candidate": lastEvent,
         "Adapter state": trace.stage,
         "User correlation": trace.user,
+        "Following unlabelled text block": trace.following,
         "New adjacent assistant": trace.assistant,
         "Stop control observed": trace.stop,
         "Streaming marker observed": trace.streamingMarker,

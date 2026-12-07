@@ -10,7 +10,8 @@ export interface Observation {
   modelLabel: string | null;
   startedAtMs: number;
   endedAtMs: number | null;
-  status: "pending" | "streaming" | "complete" | "stopped" | "unknown";
+  evidence: "generation-control" | "visible-submission" | "visible-text-growth";
+  status: "submitted" | "pending" | "streaming" | "complete" | "stopped" | "unknown";
   modality: "text" | "unsupported" | "unknown";
   visibleInputTokensEstimate: number | null;
   visibleOutputTokensEstimate: number | null;
