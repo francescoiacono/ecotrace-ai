@@ -92,6 +92,7 @@ it("remounts one disclosure across SPA navigation without disturbing the compose
 
 it("moves one widget between the composer and bottom-left fallback and follows the host theme", async () => {
   const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.setViewportSize({ width: 360, height: 640 });
   await page.goto("https://chatgpt.com/c/example");

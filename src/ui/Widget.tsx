@@ -124,6 +124,8 @@ export function Widget({
     panel.current?.querySelector<HTMLButtonElement>(`[data-destination="${target}"]`)?.focus();
   }, [view]);
   function close() {
+    panel.current?.hidePopover();
+    setView("overview");
     if (details.current) details.current.open = false;
     trigger.current?.focus({ preventScroll: true });
   }
