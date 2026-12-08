@@ -5,7 +5,7 @@
 A privacy-first browser extension that makes the estimated electricity, water and carbon footprint of AI conversations visible.
 
 ## Status
-Phase 1 provides an installable Chromium extension. On ChatGPT, expand **EcoTrace AI** to see the availability of footprint estimates. This release does not observe messages, calculate impacts, or store conversation history.
+Phase 2 observes newly submitted ChatGPT requests using the visible page. Expand **EcoTrace AI** to pause observation, clear recent attempts, or export their metadata. Each tab keeps up to 20 attempts in memory until reload. Footprint estimates are unavailable.
 
 ## MVP
 - ChatGPT text interactions observed locally in Chromium.
@@ -41,9 +41,30 @@ npx playwright install chromium
 npm test
 ```
 
-On Linux CI, use `npx playwright install --with-deps chromium` to install the browser's system libraries too. `npm test` builds the production extension and runs Vitest against that unpacked build in Chromium. The tests supply synthetic pages locally and cover site access, keyboard interaction, colors, a narrow viewport, and navigation between chats.
+On Linux CI, use `npx playwright install --with-deps chromium`. `npm test` builds the production and development extensions and exercises both in Chromium against synthetic pages.
 
-For a manual check, expand the disclosure using the keyboard, switch between chats, and confirm there is one collapsed widget after a path change. Check both system color schemes and a narrow window. On another origin, the widget should be absent.
+### Validate observations in ChatGPT
+
+1. Run `npx wxt build --mode development`, then load `.output/chrome-mv3-dev` unpacked in a separate Chromium profile. Enable only one EcoTrace build in that profile. Refresh ChatGPT and expand the **EcoTrace AI** widget inside the page.
+2. Open a conversation containing older messages. **Observation diagnostics** should stay empty. Send a new text prompt. Expand the attempt to see the conversation ID, observed model label when available, and rough visible token estimates. While the reply streams, check that the same attempt updates.
+3. Stop one response, regenerate another, and submit an edited prompt. Check the action and terminal state for each attempt. Navigate away during generation to check for an incomplete (`unknown`) attempt. A newly created chat can acquire a conversation ID while the first response is streaming.
+4. Pause observation and send another message. Resume and check that the paused interaction stays absent. **Export metadata** downloads the retained records as JSON. **Clear observations** discards them and cancels any active observation.
+
+If a send produces no observation, expand **Adapter debugging** and choose **Inspect current DOM**. This refreshes visible/total counts for the supported controls, message roles, IDs and text wrappers. After a test send, reopen the panel if navigation collapsed the widget. Check the following fields in order:
+
+| Field | What to check |
+| --- | --- |
+| Composer selector / Send button selectors | A visible match while the draft is ready to send. Enter and form submission can also start observation. |
+| Recognized trusted send events | A single gesture may produce both a click and a submit. These counters measure events, not requests. |
+| User correlation / New adjacent assistant | A fresh user turn must match the draft, followed by a fresh assistant ID. Missing wrappers and mismatched text have separate outcomes. |
+| Adapter state / generation and completion controls | A matched turn can still be waiting for a generation marker. The stop, streaming and completion flags retain the signals seen during the attempt. |
+| Last rejection / Last termination | These distinguish an ignored event, a duplicate, a route change, and expiry after two minutes without progress. |
+
+On a layout with zero role and ID matches, a new matching prompt can appear as **send · submitted**. If the following text block grows visibly, the record updates to **send · streaming** with its evidence labelled. A static unlabelled reply leaves output tokens unavailable. If submission is still missing, choose **Inspect current DOM** after the reply appears. **Text wrapper paths** lists up to four distinct structures around visible text wrappers using only standard tag names and fixed marker names. It can help diagnose missing message boundaries without copying the chat.
+
+For a bug report, copy just the field names and values inside **Adapter debugging**. The panel reports counts, flags and fixed reasons. It excludes message text, DOM markup, attribute values, URLs and conversation identifiers. All inspection runs locally.
+
+The detailed diagnostic view is development-only. Timing runs from the observed action to the observed terminal event and includes browser and network delays. Unrecognized controls, missing identifiers, unsupported languages and ambiguous outcomes can leave fields unavailable or interactions untracked. See the [observation rules](docs/ARCHITECTURE.md).
 
 WXT 0.21.5 accepts Vite 8. The npm lockfile resolves WXT, the React plugin and Vite+ 1.9.0 to the same Vite 8.4.0 core. WXT owns development and extension packaging, including manifest generation. The project-local Vite+ CLI runs lint and Vitest. [WXT Vite configuration](https://wxt.dev/guide/essentials/config/vite.html) · [Vite+ local CLI](https://viteplus.dev/guide/local-cli)
 

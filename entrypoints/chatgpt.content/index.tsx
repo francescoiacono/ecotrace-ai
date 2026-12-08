@@ -1,6 +1,9 @@
 import { createRoot } from "react-dom/client";
 import { defineContentScript } from "wxt/utils/define-content-script";
 import { Widget } from "../../src/ui/Widget";
+import { createDebug } from "../../src/platforms/chatgpt/debug";
+import { observeChatGPT } from "../../src/platforms/chatgpt/observe";
+import type { Observation } from "../../src/domain/contracts";
 import styles from "./style.css?inline";
 
 export default defineContentScript({
@@ -12,20 +15,55 @@ export default defineContentScript({
     sheet.replaceSync(styles);
     shadow.adoptedStyleSheets = [sheet];
 
-    function mount() {
-      document.body.append(host);
-      const root = createRoot(shadow);
-      root.render(<Widget />);
-      return root;
+    document.body.append(host);
+    let root = createRoot(shadow);
+    let paused = false;
+    const records = new Map<string, Observation>();
+    const debug = import.meta.env.MODE === "development" ? createDebug(render) : undefined;
+    const adapter = observeChatGPT((record) => {
+      records.set(record.attemptId, record);
+      const oldest = records.keys().next().value;
+      if (records.size > 20 && oldest) records.delete(oldest);
+      render();
+    }, debug);
+    function render() {
+      root.render(
+        <Widget
+          debug={debug}
+          records={[...records.values()]}
+          paused={paused}
+          togglePause={() => {
+            paused = !paused;
+            adapter.setPaused(paused);
+            render();
+          }}
+          clear={() => {
+            adapter.setPaused(true);
+            records.clear();
+            adapter.setPaused(paused);
+            render();
+          }}
+        />,
+      );
     }
-
-    let root = mount();
-    ctx.addEventListener(window, "wxt:locationchange", ({ newUrl, oldUrl }) => {
-      if (newUrl.pathname === oldUrl.pathname) return;
-      root.unmount();
-      root = mount();
-    });
+    render();
+    let mountedPath = location.pathname;
+    // Fires after a history entry commits. A metadata download keeps the current entry.
+    window.navigation.addEventListener(
+      "currententrychange",
+      () => {
+        if (mountedPath === location.pathname) return;
+        mountedPath = location.pathname;
+        adapter.navigate();
+        root.unmount();
+        document.body.append(host);
+        root = createRoot(shadow);
+        render();
+      },
+      { signal: ctx.signal },
+    );
     ctx.onInvalidated(() => {
+      adapter.dispose();
       root.unmount();
       host.remove();
     });

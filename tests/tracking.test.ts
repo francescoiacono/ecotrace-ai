@@ -1,0 +1,425 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { chromium, type Page, type BrowserContext } from "playwright";
+import { beforeAll, afterAll, beforeEach, afterEach, expect, it } from "vite-plus/test";
+import {
+  estimateVisibleTokens,
+  conversationId,
+  pendingConversation,
+} from "../src/platforms/chatgpt/dom";
+
+let context: BrowserContext;
+let page: Page;
+const fixture =
+  '<main></main><form onsubmit="return false"><textarea id="prompt-textarea"></textarea><button data-testid="send-button">Send</button></form>';
+beforeAll(async () => {
+  const path = resolve(".output/chrome-mv3-dev");
+  context = await chromium.launchPersistentContext("", {
+    channel: "chromium",
+    args: [`--load-extension=${path}`, `--disable-extensions-except=${path}`],
+  });
+  await context.route("**/*", (route) =>
+    route.fulfill({ contentType: "text/html", body: fixture }),
+  );
+});
+afterAll(async () => {
+  await context?.close();
+});
+beforeEach(async () => {
+  page = await context.newPage();
+  await page.goto("https://chatgpt.com/");
+  await page.locator("ecotrace-widget summary").first().click();
+});
+afterEach(async () => {
+  await page.close();
+});
+
+function turn(role: string, id: string, text: string, controls = "") {
+  return `<article data-turn="${role}"><div data-message-id="${id}" data-message-author-role="${role}"><div class="markdown">${text}</div></div>${controls}</article>`;
+}
+const stop = '<button data-testid="stop-button">Stop</button>';
+const copy = '<button data-testid="copy-turn-action-button">Copy</button>';
+const regen = '<button data-testid="regenerate-response-button">Try again</button>';
+async function append(html: string) {
+  await page
+    .locator("main")
+    .evaluate((main, html) => main.insertAdjacentHTML("beforeend", html), html);
+}
+async function send(text: string) {
+  await page.locator("textarea").first().fill(text);
+  await page.locator('[data-testid="send-button"]').click();
+}
+function status(label: string) {
+  return page.getByText(label, { exact: true });
+}
+async function records() {
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export metadata" }).click();
+  const path = await (await download).path();
+  return JSON.parse(readFileSync(path!, "utf8"));
+}
+
+it("ignores hydration and unrelated turns; upserts streamed text, model and timings across first-chat promotion", async () => {
+  await append(
+    turn("user", "history", "Earlier question") + turn("assistant", "old", "Earlier reply", copy),
+  );
+  await send("Synthetic question");
+  await append(
+    turn("user", "unrelated", "Different question") +
+      turn("assistant", "other", "Different reply", copy),
+  );
+  await append(turn("user", "new-user", "Synthetic question") + stop);
+  await status("send · pending").waitFor();
+  await page.evaluate(() => history.replaceState(null, "", "/c/synthetic-chat?private=discard"));
+  await append(turn("assistant", "new-answer", "Half"));
+  await status("send · streaming").waitFor({ state: "attached" });
+  await page.locator('[data-message-id="new-answer"]').evaluate((el) => {
+    el.setAttribute("data-message-model-slug", "synthetic-model");
+    el.querySelector(".markdown")!.textContent = "Whole answer";
+  });
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await page
+    .locator("article")
+    .last()
+    .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
+  await status("send · complete").waitFor({ state: "attached" });
+  await page
+    .locator("ecotrace-widget details")
+    .first()
+    .evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+  const data = await records();
+  expect(data).toHaveLength(1);
+  expect(data[0]).toMatchObject({
+    action: "send",
+    status: "complete",
+    conversationId: "synthetic-chat",
+    modality: "text",
+    modelLabel: "synthetic-model",
+    visibleInputTokensEstimate: 5,
+    visibleOutputTokensEstimate: 3,
+  });
+  expect(data[0].durationMs).toBe(data[0].endedAtMs - data[0].startedAtMs);
+  expect(JSON.stringify(data)).not.toMatch(/Whole answer|Synthetic question|private=|Earlier/);
+});
+
+it("tracks the attribute-less transcript through the placeholder new-chat route", async () => {
+  // Synthetic copy of the late-2026 layout: no author-role attributes, a hidden duplicate Stop.
+  const reply = (text: string) =>
+    `<div data-chatgpt-assistant-response data-chatgpt-search-message-ids="new-answer new-answer"><div data-dil-response><p>${text}</p></div></div>`;
+  await append('<button aria-label="Stop" hidden>Stop</button>');
+  await send("Fresh question");
+  await page.evaluate(() => history.replaceState(null, "", "/c/local-chatgpt%3Atemp-1"));
+  await append(
+    `<div data-turn-key="t"><div data-talvt-turn-state="in_progress"><div data-accepted-prompt-id="new-user"><div class="whitespace-pre-wrap">Fresh question</div></div><span id="slot"></span></div></div><button aria-label="Stop">Stop</button>`,
+  );
+  await status("send · pending").waitFor({ state: "attached" });
+  await page.evaluate(() => history.replaceState(null, "", "/c/real-chat"));
+  await page.locator("#slot").evaluate((el, html) => (el.outerHTML = html), reply("One"));
+  await status("send · streaming").waitFor({ state: "attached" });
+  await page.locator("[data-dil-response] p").evaluate((el) => (el.textContent = "One two"));
+  await page.locator('main > button[aria-label="Stop"]:not([hidden])').evaluate((el) => el.remove());
+  await page
+    .locator("[data-talvt-turn-state]")
+    .evaluate((el) => el.insertAdjacentHTML("beforeend", '<button aria-label="Copy">Copy</button>'));
+  await status("send · complete").waitFor({ state: "attached" });
+  await page
+    .locator("ecotrace-widget details")
+    .first()
+    .evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+  const data = await records();
+  expect(data).toHaveLength(1);
+  expect(data[0]).toMatchObject({
+    action: "send",
+    status: "complete",
+    conversationId: "real-chat",
+    modality: "text",
+    visibleOutputTokensEstimate: 2,
+  });
+});
+
+it("separates regeneration and confirmed edits, stops partial replies, and closes interrupted attempts on navigation", async () => {
+  await page.goto("https://chatgpt.com/c/first");
+  await page.locator("ecotrace-widget summary").first().click();
+  await append(turn("user", "u", "Old draft") + turn("assistant", "a", "Old reply", regen));
+  await page.getByText("Try again").click();
+  await page
+    .locator("article")
+    .last()
+    .evaluate((el) => el.remove());
+  await append(turn("assistant", "retry", "Partial") + stop);
+  await status("regenerate · streaming").waitFor();
+  await page.getByText("Stop", { exact: true }).click();
+  await status("regenerate · stopped").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await page
+    .locator("article")
+    .first()
+    .evaluate((el) =>
+      el.insertAdjacentHTML(
+        "beforeend",
+        "<textarea>Edited draft</textarea><button>Save &amp; submit</button>",
+      ),
+    );
+  await page.getByText("Save & submit").click();
+  await page.locator("main").evaluate((el) => el.replaceChildren());
+  await append(
+    turn("user", "u", "Edited draft") + turn("assistant", "edited", "Partial two") + stop,
+  );
+  await status("edit · streaming").waitFor();
+  await page.evaluate(() => history.pushState(null, "", "/c/second"));
+  await status("edit · unknown").waitFor({ state: "attached" });
+  await page
+    .locator("ecotrace-widget details")
+    .first()
+    .evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+  const data = await records();
+  expect(data.map((r: { status: string }) => r.status)).toEqual(["stopped", "unknown"]);
+  expect(data[0].attemptId).not.toBe(data[1].attemptId);
+  expect(data[1].conversationId).toBe("first");
+});
+
+it("keeps historical, paused and unsolicited generations out of the session", async () => {
+  await append(turn("user", "historical", "Old") + turn("assistant", "old", "Reply", copy));
+  await page.getByRole("button", { name: "Pause observation" }).click();
+  await send("Paused");
+  await append(turn("user", "p", "Paused") + turn("assistant", "pa", "Paused reply") + stop);
+  await page.getByRole("button", { name: "Resume observation" }).click();
+  await append(turn("assistant", "hydrated", "Old reply", copy));
+  expect(await status("Waiting for a new request.").isVisible()).toBe(true);
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+});
+
+it("keeps diagnostics out of the production script and defines heuristic boundaries", () => {
+  expect(readFileSync(".output/chrome-mv3/content-scripts/chatgpt.js", "utf8")).not.toContain(
+    "Observation diagnostics",
+  );
+  expect(readFileSync(".output/chrome-mv3/content-scripts/chatgpt.js", "utf8")).not.toMatch(
+    /Adapter debugging|Recognized trusted send events|Inspect current DOM/,
+  );
+  expect(estimateVisibleTokens("hello")).toBe(2);
+  expect(estimateVisibleTokens("")).toBeNull();
+  expect(estimateVisibleTokens("你好")).toBeNull();
+  expect(conversationId("/g/g-example/c/chat-1")).toBe("chat-1");
+  expect(conversationId("/share/private")).toBeNull();
+  expect(conversationId("/c/local-chatgpt%3Atemp")).toBeNull();
+  expect(pendingConversation("/c/local-chatgpt%3Atemp")).toBe(true);
+  expect(pendingConversation("/c/chat-1")).toBe(false);
+});
+
+it("handles Enter, reports unsupported media and clears an active observation without resurrecting it", async () => {
+  await append('<button data-testid="model-switcher-dropdown-button">GPT-4o</button>');
+  const editor = page.locator("#prompt-textarea");
+  await editor.fill("Example");
+  await editor.press("Enter");
+  await append(
+    turn("user", "u", "Example") + turn("assistant", "a", "Example output<canvas></canvas>") + stop,
+  );
+  await status("send · streaming").waitFor();
+  const [record] = await records();
+  expect(record).toMatchObject({
+    action: "send",
+    modality: "unsupported",
+    modelLabel: "GPT-4o",
+    modelSource: "selector",
+  });
+  await page.getByRole("button", { name: "Clear observations" }).click();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await page
+    .locator("article")
+    .last()
+    .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
+  await status("Waiting for a new request.").waitFor();
+  expect(await page.getByText("send · complete", { exact: true }).count()).toBe(0);
+});
+
+it("marks a streaming error incomplete even when the turn also exposes a copy action", async () => {
+  await send("Example");
+  await append(turn("user", "u", "Example") + turn("assistant", "a", "Example output") + stop);
+  await status("send · streaming").waitFor();
+  await page
+    .locator("article")
+    .last()
+    .evaluate((el, html) => {
+      el.insertAdjacentHTML("beforeend", '<div role="alert">Synthetic error</div>' + html);
+      document.querySelector('[data-testid="stop-button"]')!.remove();
+    }, copy);
+  await status("send · unknown").waitFor();
+  expect((await records())[0].modelLabel).toBeNull();
+});
+
+function debugField(label: string) {
+  return page
+    .locator("ecotrace-widget dt")
+    .filter({ hasText: new RegExp("^" + label + "$") })
+    .locator("+ dd");
+}
+
+it("recognizes the observed signed-out composer and reports each correlation gate without content", async () => {
+  await page.locator("form").evaluate((form) => {
+    form.innerHTML =
+      '<textarea hidden id="prompt-textarea"></textarea><textarea id="mobile-composer-prompt" name="prompt"></textarea><button type="submit" aria-label="Send message">Send</button>';
+  });
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.getByRole("button", { name: "Inspect current DOM" }).click();
+  expect(await debugField("Composer selector").innerText()).toBe("1 visible / 2 matched");
+  expect(await debugField("Send button selectors").innerText()).toBe("1 visible / 1 matched");
+  await page.locator("#mobile-composer-prompt").fill("private-synthetic-prompt");
+  await page.getByRole("button", { name: "Send message" }).click();
+  expect(await debugField("Recognized trusted send events").innerText()).toBe(
+    "Enter 0, click 1, submit 1",
+  );
+  expect(await debugField("Adapter state").innerText()).toBe("Waiting for user");
+  await append(
+    turn("user", "synthetic-user", "private-synthetic-prompt") +
+      turn("assistant", "synthetic-assistant", "private-synthetic-reply", copy),
+  );
+  await expect.poll(() => debugField("Adapter state").innerText()).toBe("Waiting for generation");
+  expect(await debugField("User correlation").innerText()).toBe("Matched");
+  expect(await debugField("New adjacent assistant").innerText()).toBe("true");
+  expect(await debugField("Completion control observed").innerText()).toBe("true");
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+  await append(stop);
+  await status("send · streaming").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  expect(await debugField("Stop control observed").innerText()).toBe("true");
+  expect(await debugField("Adapter state").innerText()).toBe("Complete");
+  const panel = page
+    .locator("ecotrace-widget details")
+    .filter({ has: page.getByRole("button", { name: "Inspect current DOM" }) })
+    .last();
+  expect(await panel.textContent()).not.toMatch(
+    /private-synthetic|synthetic-user|synthetic-assistant/,
+  );
+});
+
+it("explains unmatched controls and expires an uncorrelated trusted intent", async () => {
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.locator("textarea").evaluate((el) => el.removeAttribute("id"));
+  await page.locator("textarea").fill("private-unknown");
+  await page.locator("textarea").press("Enter");
+  expect(await debugField("Last rejection").innerText()).toBe("No visible supported composer");
+  expect(await debugField("Last trusted candidate").innerText()).toBe(
+    "Enter (unmatched candidate)",
+  );
+  await page.locator("textarea").evaluate((el) => (el.id = "prompt-textarea"));
+  await send("private-expected");
+  await append(turn("user", "synthetic-id", "private-mismatch"));
+  await expect.poll(() => debugField("User correlation").innerText()).toBe("Draft did not match");
+  const session = await context.newCDPSession(page);
+  await session.send("Emulation.setVirtualTimePolicy", { policy: "advance", budget: 125000 });
+  await expect.poll(() => debugField("Adapter state").textContent()).toBe("Expired");
+  expect(await debugField("Last termination").textContent()).toBe(
+    "Inactivity timeout · Waiting for user",
+  );
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+});
+
+it("recognizes Enter in the reported ProseMirror composer and waits for identifiable turns", async () => {
+  await page.evaluate(() => {
+    document.querySelector("form")!.remove();
+    const editor =
+      '<div class="ProseMirror" role="textbox" aria-label="Synthetic editor" contenteditable="true"></div>';
+    document.querySelector("main")!.innerHTML =
+      "<form>" +
+      editor +
+      "<textarea hidden></textarea>" +
+      '<button type="button">One</button>'.repeat(4) +
+      '</form><div class="markdown">Synthetic history</div>';
+    document.body.insertAdjacentHTML("afterbegin", "<aside><form>" + editor + "</form></aside>");
+  });
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.getByRole("button", { name: "Inspect current DOM" }).click();
+  expect(await debugField("Composer selector").innerText()).toBe("1 visible / 1 matched");
+  expect(await debugField("Send button selectors").innerText()).toBe("0 visible / 0 matched");
+  expect(await debugField("Text wrapper paths").innerText()).toContain("div.markdown ← main");
+  expect(await debugField("Text wrapper paths").innerText()).not.toContain("Synthetic history");
+  const unrelated = page.locator('aside [role="textbox"]');
+  await unrelated.fill("Synthetic note");
+  await unrelated.press("Enter");
+  expect(await debugField("Adapter state").innerText()).toBe("Idle");
+  const editor = page.locator('main [role="textbox"]');
+  await editor.fill("Synthetic prompt");
+  await editor.press("Enter");
+  expect(await debugField("Recognized trusted send events").innerText()).toBe(
+    "Enter 1, click 0, submit 0",
+  );
+  await append('<div class="markdown">Synthetic unlabelled reply</div>');
+  await expect
+    .poll(() => debugField("User correlation").innerText())
+    .toBe("Waiting for composer to clear");
+  expect(await debugField("Adapter state").innerText()).toBe("Waiting for user");
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+});
+
+async function setupUnlabelledConversation() {
+  await page.evaluate(() => {
+    document.querySelector("form")!.remove();
+    document.querySelector("main")!.innerHTML =
+      '<div class="whitespace-pre-wrap">Repeated prompt</div><form><div class="ProseMirror" contenteditable="true" role="textbox" aria-label="Synthetic input"></div></form>';
+  });
+  const editor = page.getByRole("textbox");
+  await editor.fill("Repeated prompt");
+  await editor.press("Enter");
+  return editor;
+}
+
+it("correlates an ID-less echoed send once and distinguishes static text from observed growth", async () => {
+  const editor = await setupUnlabelledConversation();
+  await editor.fill("");
+  await append(
+    '<div class="whitespace-pre-wrap"><span class="whitespace-pre-wrap">Repeated prompt</span></div><div class="whitespace-pre-wrap">First</div>',
+  );
+  await status("send · submitted").waitFor();
+  expect(await records()).toMatchObject([
+    { evidence: "visible-submission", visibleOutputTokensEstimate: null },
+  ]);
+  await page
+    .locator("main > div.whitespace-pre-wrap")
+    .last()
+    .evaluate((el) => el.append(" part"));
+  await status("send · streaming").waitFor();
+  const [record] = await records();
+  expect(record).toMatchObject({
+    evidence: "visible-text-growth",
+    visibleOutputTokensEstimate: 3,
+    endedAtMs: null,
+  });
+  await page.evaluate(() => history.pushState(null, "", "/settings"));
+  await status("send · unknown").waitFor({ state: "attached" });
+  await page
+    .locator("ecotrace-widget details")
+    .first()
+    .evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+  const output = await records();
+  expect(output).toHaveLength(1);
+  expect(output[0]).toMatchObject({
+    attemptId: record.attemptId,
+    status: "unknown",
+    durationMs: null,
+  });
+  expect(JSON.stringify(output)).not.toMatch(/Repeated prompt|First part/);
+});
+
+it("does not reuse rehydrated history, including identical prompt text, for an ID-less send", async () => {
+  const editor = await setupUnlabelledConversation();
+  await editor.fill("");
+  await page
+    .locator("main > .whitespace-pre-wrap")
+    .evaluate((el) => el.replaceWith(el.cloneNode(true)));
+  await append(
+    '<div class="whitespace-pre-wrap">Repeated prompt</div><div class="whitespace-pre-wrap">Historical reply</div>',
+  );
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+});

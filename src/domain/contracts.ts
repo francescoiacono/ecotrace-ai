@@ -2,11 +2,16 @@
 export interface Observation {
   attemptId: string;
   conversationId: string | null;
+  action: "send" | "edit" | "regenerate";
+  durationMs: number | null;
+  tokenMethod: "visible-chars-v1";
   provider: "chatgpt";
+  modelSource: "response" | "selector" | null;
   modelLabel: string | null;
   startedAtMs: number;
   endedAtMs: number | null;
-  status: "pending" | "streaming" | "complete" | "stopped" | "unknown";
+  evidence: "generation-control" | "visible-submission" | "visible-text-growth";
+  status: "submitted" | "pending" | "streaming" | "complete" | "stopped" | "unknown";
   modality: "text" | "unsupported" | "unknown";
   visibleInputTokensEstimate: number | null;
   visibleOutputTokensEstimate: number | null;
