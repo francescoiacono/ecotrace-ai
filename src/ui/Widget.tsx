@@ -73,8 +73,8 @@ export function Widget({
           <section aria-label="Estimated conversation totals">
             <strong>Estimated conversation totals</strong>
             <p>
-              {totals.estimated} estimated · {totals.unestimated} unestimated among retained
-              attempts in this conversation.
+              {totals.estimated} estimated · {totals.unestimated} unestimated in this conversation.
+              Totals cover only the latest 20 observed attempts across this tab.
             </p>
             {totals.electricityWh !== null && totals.waterMl !== null && (
               <>
