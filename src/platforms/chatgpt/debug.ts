@@ -5,6 +5,8 @@ import {
   stopSelector,
   textSelector,
   messageSelector,
+  userSelector,
+  assistantSelector,
   visible,
 } from "./dom";
 
@@ -95,6 +97,9 @@ function wrapperPaths() {
         "data-turn",
         "data-message-id",
         "data-message-author-role",
+        "data-accepted-prompt-id",
+        "data-chatgpt-assistant-response",
+        "data-turn-key",
         "aria-label",
         "aria-labelledby",
       ]) {
@@ -125,8 +130,8 @@ export function createDebug(onChange: () => void) {
       "Send button selectors": counts(sendSelector + ", " + formSendSelector),
       "Textarea / editable candidates": counts('textarea, [contenteditable="true"]'),
       "Stop button selector": counts(stopSelector),
-      "User role nodes": counts('[data-message-author-role="user"]'),
-      "Assistant role nodes": counts('[data-message-author-role="assistant"]'),
+      "User role nodes": counts(userSelector),
+      "Assistant role nodes": counts(assistantSelector),
       "Message nodes with role and ID": counts(messageSelector),
       "Message text wrappers": counts(textSelector),
     };

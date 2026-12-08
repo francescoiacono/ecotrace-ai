@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium, type Page, type BrowserContext } from "playwright";
 import { beforeAll, afterAll, beforeEach, afterEach, expect, it } from "vite-plus/test";
-import { estimateVisibleTokens, conversationId } from "../src/platforms/chatgpt/dom";
+import {
+  estimateVisibleTokens,
+  conversationId,
+  pendingConversation,
+} from "../src/platforms/chatgpt/dom";
 
 let context: BrowserContext;
 let page: Page;
@@ -100,6 +104,43 @@ it("ignores hydration and unrelated turns; upserts streamed text, model and timi
   expect(JSON.stringify(data)).not.toMatch(/Whole answer|Synthetic question|private=|Earlier/);
 });
 
+it("tracks the attribute-less transcript through the placeholder new-chat route", async () => {
+  // Synthetic copy of the late-2026 layout: no author-role attributes, a hidden duplicate Stop.
+  const reply = (text: string) =>
+    `<div data-chatgpt-assistant-response data-chatgpt-search-message-ids="new-answer new-answer"><div data-dil-response><p>${text}</p></div></div>`;
+  await append('<button aria-label="Stop" hidden>Stop</button>');
+  await send("Fresh question");
+  await page.evaluate(() => history.replaceState(null, "", "/c/local-chatgpt%3Atemp-1"));
+  await append(
+    `<div data-turn-key="t"><div data-talvt-turn-state="in_progress"><div data-accepted-prompt-id="new-user"><div class="whitespace-pre-wrap">Fresh question</div></div><span id="slot"></span></div></div><button aria-label="Stop">Stop</button>`,
+  );
+  await status("send · pending").waitFor({ state: "attached" });
+  await page.evaluate(() => history.replaceState(null, "", "/c/real-chat"));
+  await page.locator("#slot").evaluate((el, html) => (el.outerHTML = html), reply("One"));
+  await status("send · streaming").waitFor({ state: "attached" });
+  await page.locator("[data-dil-response] p").evaluate((el) => (el.textContent = "One two"));
+  await page.locator('main > button[aria-label="Stop"]:not([hidden])').evaluate((el) => el.remove());
+  await page
+    .locator("[data-talvt-turn-state]")
+    .evaluate((el) => el.insertAdjacentHTML("beforeend", '<button aria-label="Copy">Copy</button>'));
+  await status("send · complete").waitFor({ state: "attached" });
+  await page
+    .locator("ecotrace-widget details")
+    .first()
+    .evaluate((el) => {
+      (el as HTMLDetailsElement).open = true;
+    });
+  const data = await records();
+  expect(data).toHaveLength(1);
+  expect(data[0]).toMatchObject({
+    action: "send",
+    status: "complete",
+    conversationId: "real-chat",
+    modality: "text",
+    visibleOutputTokensEstimate: 2,
+  });
+});
+
 it("separates regeneration and confirmed edits, stops partial replies, and closes interrupted attempts on navigation", async () => {
   await page.goto("https://chatgpt.com/c/first");
   await page.locator("ecotrace-widget summary").first().click();
@@ -166,6 +207,9 @@ it("keeps diagnostics out of the production script and defines heuristic boundar
   expect(estimateVisibleTokens("你好")).toBeNull();
   expect(conversationId("/g/g-example/c/chat-1")).toBe("chat-1");
   expect(conversationId("/share/private")).toBeNull();
+  expect(conversationId("/c/local-chatgpt%3Atemp")).toBeNull();
+  expect(pendingConversation("/c/local-chatgpt%3Atemp")).toBe(true);
+  expect(pendingConversation("/c/chat-1")).toBe(false);
 });
 
 it("handles Enter, reports unsupported media and clears an active observation without resurrecting it", async () => {

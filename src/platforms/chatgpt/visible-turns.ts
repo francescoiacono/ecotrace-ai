@@ -1,11 +1,14 @@
-import { composerSelector, editorText, textSelector, visible } from "./dom";
+import { composerSelector, editorText, messageSelector, textSelector, visible } from "./dom";
 
 // A nested pre-wrap span is part of its outer block, not another turn.
 function blocks(root: Element) {
   return Array.from(root.querySelectorAll<HTMLElement>(textSelector)).filter(
     (el) =>
       !el.parentElement?.closest(textSelector) &&
-      !el.closest('form, [contenteditable="true"], nav, aside, button, [data-message-author-role]'),
+      !el.closest(
+        'form, [contenteditable="true"], nav, aside, button, [data-message-author-role], ' +
+          messageSelector,
+      ),
   );
 }
 

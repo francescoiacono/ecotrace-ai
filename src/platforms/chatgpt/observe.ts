@@ -9,13 +9,18 @@ import {
   conversationId,
   editorText,
   estimateVisibleTokens,
+  generating,
+  messageId,
   messages,
   messageSelector,
   messageText,
+  pendingConversation,
+  role,
   stopSelector,
   selectedModel,
   turnSelector,
   userBefore,
+  userSelector,
   visible,
 } from "./dom";
 
@@ -96,14 +101,15 @@ export function observeChatGPT(
     if (!a) return;
     const list = messages();
     const id = conversationId(location.pathname);
-    const promoting = a.path === "/" && id !== null;
+    const provisional = a.path === "/" || pendingConversation(a.path);
+    const promoting = provisional && (id !== null || pendingConversation(location.pathname));
     if (location.pathname !== a.path && !promoting) return finish("unknown", "Route changed");
     const users = list.filter(
       (el) =>
-        el.dataset.messageAuthorRole === "user" &&
+        role(el) === "user" &&
         (a.userId
-          ? el.dataset.messageId === a.userId
-          : !a.before.has(el.dataset.messageId!) || el.dataset.messageId === a.editId),
+          ? messageId(el) === a.userId
+          : !a.before.has(messageId(el)) || messageId(el) === a.editId),
     );
     let hasText = false;
     const candidates = a.userId
@@ -113,7 +119,7 @@ export function observeChatGPT(
           hasText ||= !!text;
           return text === a.draft;
         });
-    const stopVisible = visible(document.querySelector<HTMLElement>(stopSelector));
+    const stopVisible = generating();
     if (stopVisible) debug?.update({ stop: true });
     if (candidates.length > 1) {
       debug?.update({ user: "Ambiguous" });
@@ -173,20 +179,20 @@ export function observeChatGPT(
       if (a.userId && a.published) finish("unknown", "Correlated user disappeared");
       return;
     }
-    a.userId = user.dataset.messageId!;
+    a.userId = messageId(user);
     a.draft = "";
     a.path = location.pathname;
     a.record.conversationId = id;
     const next = list[list.indexOf(user) + 1];
     const reply =
-      next?.dataset.messageAuthorRole === "assistant" && !a.before.has(next.dataset.messageId!)
+      next && role(next) === "assistant" && !a.before.has(messageId(next))
         ? next
         : undefined;
-    if (a.responseId && reply?.dataset.messageId !== a.responseId)
+    if (a.responseId && reply && messageId(reply) !== a.responseId)
       return finish("unknown", "Assistant identity changed");
     const marker =
       !!reply?.querySelector(".result-streaming") || !!reply?.matches(".result-streaming");
-    const generating = stopVisible || marker;
+    const busy = stopVisible || marker;
     const turn = reply?.closest(turnSelector);
     const copy = !!turn?.querySelector(copySelector);
     debug?.update({
@@ -195,17 +201,17 @@ export function observeChatGPT(
       ...(marker && { streamingMarker: true }),
       ...(copy && { copy: true }),
       stage:
-        !a.sawGeneration && !generating
+        !a.sawGeneration && !busy
           ? "Waiting for generation"
           : reply
             ? "Streaming"
             : "Waiting for assistant",
     });
-    a.sawGeneration ||= generating;
+    a.sawGeneration ||= busy;
     if (!a.sawGeneration) return;
     if (!a.published) publish(a);
     if (!reply) return;
-    a.responseId = reply.dataset.messageId!;
+    a.responseId = messageId(reply);
     const unsupported = [user, reply].some((el) =>
       el.querySelector(
         'img, audio, video, canvas, [data-testid*="attachment"], [data-testid*="tool-call"]',
@@ -239,15 +245,19 @@ export function observeChatGPT(
     }
     if (turn?.querySelector('[role="alert"], [data-testid="conversation-turn-error"]'))
       return finish("unknown", "Response error");
-    if (!generating && output && copy) finish("complete");
+    if (!busy && output && copy) finish("complete");
   }
 
   function start(action: Observation["action"], input: string, source?: HTMLElement) {
     if (paused) return;
     if (!input) return debug?.reject("Empty draft");
-    if (location.pathname !== "/" && !conversationId(location.pathname))
+    if (
+      location.pathname !== "/" &&
+      !conversationId(location.pathname) &&
+      !pendingConversation(location.pathname)
+    )
       return debug?.reject("Unsupported route");
-    if (visible(document.querySelector<HTMLElement>(stopSelector)))
+    if (generating())
       return debug?.reject("Generation already active");
     if (active) {
       if (active.record.action === action && active.draft === input && !active.published)
@@ -263,11 +273,11 @@ export function observeChatGPT(
       before: new Set(
         Array.from(
           document.querySelectorAll<HTMLElement>(messageSelector),
-          (el) => el.dataset.messageId!,
+          (el) => messageId(el),
         ),
       ),
-      ...(source && action === "regenerate" ? { userId: source.dataset.messageId! } : {}),
-      ...(source && action === "edit" ? { editId: source.dataset.messageId! } : {}),
+      ...(source && action === "regenerate" ? { userId: messageId(source) } : {}),
+      ...(source && action === "edit" ? { editId: messageId(source) } : {}),
       sawGeneration: false,
       published: false,
       outputLength: 0,
@@ -297,6 +307,8 @@ export function observeChatGPT(
       attributeFilter: [
         "class",
         "data-message-id",
+        "data-accepted-prompt-id",
+        "data-chatgpt-search-message-ids",
         "data-message-model-slug",
         "data-testid",
         "aria-label",
@@ -340,9 +352,7 @@ export function observeChatGPT(
     if (event.type === "click" && button && button.closest(turnSelector)) {
       const turn = button.closest(turnSelector)!;
       const editor = turn.querySelector<HTMLElement>('textarea,[contenteditable="true"]');
-      const user = turn.querySelector<HTMLElement>(
-        '[data-message-author-role="user"][data-message-id]',
-      );
+      const user = turn.querySelector<HTMLElement>(userSelector);
       if (visible(editor) && /^(send|save(?: & submit)?)$/i.test(button.innerText.trim())) {
         start("edit", editorText(editor), user ?? undefined);
         return;

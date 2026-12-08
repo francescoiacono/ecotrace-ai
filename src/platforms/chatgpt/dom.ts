@@ -6,12 +6,32 @@ export const composerSelector = [
 ].join(", ");
 export const sendSelector = 'button[data-testid="send-button"], button[aria-label="Send prompt" i]';
 export const formSendSelector = 'button[type="submit"][aria-label="Send message" i]';
-export const copySelector = 'button[data-testid="copy-turn-action-button"]';
-export const textSelector = ".markdown, .whitespace-pre-wrap";
-export const messageSelector = "[data-message-author-role][data-message-id]";
-export const turnSelector = '[data-testid^="conversation-turn-"], article[data-turn]';
+export const copySelector = 'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"]';
+export const textSelector = ".markdown, .whitespace-pre-wrap, [data-dil-response]";
+// The late-2026 transcript has no author-role attributes: prompts and responses carry their own IDs.
+export const userSelector =
+  '[data-message-author-role="user"][data-message-id], [data-accepted-prompt-id]';
+export const assistantSelector =
+  '[data-message-author-role="assistant"][data-message-id], [data-chatgpt-assistant-response][data-chatgpt-search-message-ids]';
+export const messageSelector = userSelector + ", " + assistantSelector;
+export const turnSelector =
+  '[data-testid^="conversation-turn-"], article[data-turn], [data-turn-key]';
 export const stopSelector =
-  'button[data-testid="stop-button"], button[aria-label="Stop generating" i], button[aria-label="Stop streaming" i]';
+  'button[data-testid="stop-button"], button[aria-label="Stop generating" i], button[aria-label="Stop streaming" i], button[aria-label="Stop"]';
+
+export function role(element: Element) {
+  return element.matches(userSelector) ? "user" : "assistant";
+}
+
+export function messageId(element: HTMLElement) {
+  const { messageId, acceptedPromptId, chatgptSearchMessageIds } = element.dataset;
+  return messageId ?? acceptedPromptId ?? chatgptSearchMessageIds?.split(" ")[0] ?? "";
+}
+
+// A hidden composer elsewhere in the page can hold its own Stop button.
+export function generating() {
+  return [...document.querySelectorAll<HTMLElement>(stopSelector)].some(visible);
+}
 
 export function visible<T extends HTMLElement>(element: T | null): element is T {
   return !!element?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -23,6 +43,11 @@ export function messages() {
 
 export function conversationId(path: string) {
   return path.match(/^(?:\/g\/[\w-]+)?\/c\/([\w-]{1,128})\/?$/)?.[1] ?? null;
+}
+
+// A new chat passes through a client-side placeholder route before the server assigns its ID.
+export function pendingConversation(path: string) {
+  return /^(?:\/g\/[\w-]+)?\/c\/local-chatgpt(?::|%3A)[\w-]{1,128}\/?$/i.test(path);
 }
 
 export function messageText(element: HTMLElement) {
@@ -49,7 +74,7 @@ export function userBefore(turn: Element) {
   return messages()
     .filter(
       (el) =>
-        el.dataset.messageAuthorRole === "user" &&
+        role(el) === "user" &&
         !!(el.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING),
     )
     .at(-1);
