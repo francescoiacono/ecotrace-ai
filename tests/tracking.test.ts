@@ -119,10 +119,13 @@ it("tracks the attribute-less transcript through the placeholder new-chat route"
   await page.locator("#slot").evaluate((el, html) => (el.outerHTML = html), reply("One"));
   await status("send · streaming").waitFor({ state: "attached" });
   await page.locator("[data-dil-response] p").evaluate((el) => (el.textContent = "One two"));
-  await page.locator('main > button[aria-label="Stop"]:not([hidden])').evaluate((el) => el.remove());
   await page
-    .locator("[data-talvt-turn-state]")
-    .evaluate((el) => el.insertAdjacentHTML("beforeend", '<button aria-label="Copy">Copy</button>'));
+    .locator('main > button[aria-label="Stop"]:not([hidden])')
+    .evaluate((el) => el.remove());
+  await page.locator("[data-talvt-turn-state]").evaluate((el) => {
+    el.setAttribute("data-talvt-turn-state", "complete");
+    el.insertAdjacentHTML("beforeend", '<button aria-label="Copy">Copy</button>');
+  });
   await status("send · complete").waitFor({ state: "attached" });
   await page
     .locator("ecotrace-widget details")
@@ -422,4 +425,202 @@ it("does not reuse rehydrated history, including identical prompt text, for an I
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+});
+
+it("shows historical estimates for this conversation and preserves estimate metadata in exports", async () => {
+  await page.goto("https://chatgpt.com/c/estimated");
+  await page.locator("ecotrace-widget summary").first().click();
+  await send("Synthetic text");
+  await append(
+    turn("user", "user-a", "Synthetic text") +
+      turn("assistant", "answer-a", "Plain text", copy) +
+      stop,
+  );
+  await status("send · streaming").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  const totals = page.getByRole("region", { name: "Estimated conversation totals" });
+  expect(await totals.innerText()).toContain("1 estimated · 0 unestimated");
+  expect(await totals.innerText()).toContain("latest 20 observed attempts across this tab");
+  expect(await totals.innerText()).toContain("0.34 Wh");
+  expect(await totals.innerText()).toContain("0.32 mL");
+  expect(await totals.innerText()).toContain("Carbon unavailable");
+  const [record] = await records();
+  expect(record.impact).toMatchObject({
+    methodologyVersion: "1.0.0",
+    electricity: { value: 0.34 },
+    carbon: { value: null },
+  });
+  await page.evaluate(() => history.pushState(null, "", "/c/other"));
+  await page.locator("ecotrace-widget details:not([open])").first().waitFor();
+  await page.locator("ecotrace-widget summary").first().click();
+  expect(await totals.innerText()).toContain("0 estimated · 0 unestimated");
+  expect(await totals.innerText()).not.toContain("0.34 Wh");
+});
+
+it.each(["composer tool", "attachment", "intervening tool", "turn tool"])(
+  "keeps %s unestimated even if its marker disappears before completion",
+  async (kind) => {
+    await page.goto("https://chatgpt.com/c/tool");
+    await page.locator("ecotrace-widget summary").first().click();
+    if (kind === "composer tool" || kind === "attachment") {
+      await page
+        .locator("form")
+        .evaluate(
+          (el, k) =>
+            el.insertAdjacentHTML(
+              "beforeend",
+              k === "attachment"
+                ? '<div data-testid="file-preview"></div>'
+                : '<button type="button" aria-pressed="true" aria-label="Web search"></button>',
+            ),
+          kind,
+        );
+    }
+    await send("Tool prompt");
+    await page
+      .locator('[data-testid="file-preview"], [aria-pressed="true"]')
+      .evaluateAll((els) => els.forEach((el) => el.remove()));
+    await append(
+      turn("user", "tool-user", "Tool prompt") +
+        (kind === "intervening tool" ? '<div data-message-author-role="tool"></div>' : "") +
+        turn(
+          "assistant",
+          "tool-answer",
+          "Rendered text",
+          kind === "turn tool" ? '<div data-tool-name="synthetic"></div>' : "",
+        ) +
+        stop,
+    );
+    await status("send · streaming").waitFor();
+    await page
+      .locator('[data-tool-name],[data-message-author-role="tool"]')
+      .evaluateAll((els) => els.forEach((el) => el.remove()));
+    await page
+      .locator("article")
+      .last()
+      .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
+    await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+    await status("send · complete").waitFor();
+    const [record] = await records();
+    expect(record).toMatchObject({
+      modality: "unsupported",
+      impact: { water: { value: null }, electricity: { value: null } },
+    });
+    expect(
+      await page.getByRole("region", { name: "Estimated conversation totals" }).innerText(),
+    ).toContain("0 estimated · 1 unestimated");
+  },
+);
+
+it("remembers a tool result that disappears before the first answer text arrives", async () => {
+  await send("Tool before answer");
+  await append(
+    turn("user", "u", "Tool before answer") + '<div data-tool-call-id="synthetic"></div>' + stop,
+  );
+  await status("send · pending").waitFor();
+  await page.locator("[data-tool-call-id]").evaluate((el) => el.remove());
+  await append(turn("assistant", "a", "Visible answer", copy));
+  await status("send · streaming").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  expect((await records())[0]).toMatchObject({
+    modality: "unsupported",
+    impact: { electricity: { value: null } },
+  });
+});
+
+it.each([
+  "between messages",
+  "beside the answer",
+  "after the answer turn",
+  "transient tool card",
+  "transient tool attribute",
+])("excludes current-attempt sidecar evidence %s", async (location) => {
+  await send("Synthetic sidecar");
+  await append(
+    turn("user", "u", "Synthetic sidecar") + turn("assistant", "a", "Text answer") + stop,
+  );
+  await status("send · streaming").waitFor();
+  await page
+    .locator("article")
+    .last()
+    .evaluate((turn, location) => {
+      const card = document.createElement("div");
+      if (location === "between messages") turn.before(card);
+      else if (location === "beside the answer") turn.append(card);
+      else turn.after(card);
+      if (location === "transient tool attribute") {
+        card.setAttribute("data-tool-call-id", "synthetic");
+        card.removeAttribute("data-tool-call-id");
+      } else if (location === "transient tool card") {
+        card.setAttribute("data-tool-name", "synthetic");
+        card.remove();
+      } else {
+        card.append(document.createElement("video"));
+      }
+    }, location);
+  await page
+    .locator("article")
+    .last()
+    .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  expect((await records())[0]).toMatchObject({
+    modality: "unsupported",
+    impact: { electricity: { value: null }, water: { value: null } },
+  });
+});
+
+it("ignores historical turns, including tool mutations while a different reply streams", async () => {
+  await append(
+    turn("user", "old-u", "Old prompt") +
+      turn("assistant", "old-a", "Old answer", "<video></video>"),
+  );
+  await send("Fresh plain text");
+  await append(
+    turn("user", "u", "Fresh plain text") + turn("assistant", "a", "Plain text", copy) + stop,
+  );
+  await status("send · streaming").waitFor();
+  await page
+    .locator("article")
+    .nth(1)
+    .evaluate((el) => {
+      el.insertAdjacentHTML("beforeend", '<div data-tool-name="old"></div>');
+      el.lastElementChild!.remove();
+    });
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  expect((await records())[0]).toMatchObject({
+    modality: "text",
+    impact: { electricity: { value: 0.34 } },
+  });
+});
+
+it("keeps code-block and generic Copy buttons from completing a response", async () => {
+  await send("Example code");
+  await append(
+    turn("user", "u", "Example code") +
+      turn(
+        "assistant",
+        "a",
+        '<pre><code>example</code><button aria-label="Copy">Copy</button></pre>',
+        '<button aria-label="Copy">Copy</button>',
+      ) +
+      stop,
+  );
+  await status("send · streaming").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect((await records())[0]).toMatchObject({
+    status: "streaming",
+    impact: { electricity: { value: null } },
+  });
+  await page
+    .locator("article")
+    .last()
+    .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
+  await status("send · complete").waitFor();
 });

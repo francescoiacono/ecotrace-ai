@@ -24,6 +24,7 @@ type Metric<Unit extends string> =
 export interface ImpactEstimate {
   attemptId: string;
   profileId: string;
+  sourceUrl: string;
   methodologyVersion: string;
   electricity: Metric<"Wh">;
   water: Metric<"mL">;

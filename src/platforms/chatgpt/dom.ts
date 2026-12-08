@@ -6,7 +6,6 @@ export const composerSelector = [
 ].join(", ");
 export const sendSelector = 'button[data-testid="send-button"], button[aria-label="Send prompt" i]';
 export const formSendSelector = 'button[type="submit"][aria-label="Send message" i]';
-export const copySelector = 'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"]';
 export const textSelector = ".markdown, .whitespace-pre-wrap, [data-dil-response]";
 // The late-2026 transcript has no author-role attributes: prompts and responses carry their own IDs.
 export const userSelector =
@@ -91,4 +90,149 @@ export function selectedModel() {
   )
     ? label
     : null;
+}
+
+// Inspect structural evidence only. Do not infer tools from words in the prompt or reply.
+const toolTestIds = [
+  "attachment",
+  "tool-call",
+  "web-search",
+  "deep-research",
+  "image-generation",
+  "code-interpreter",
+  "agent-mode",
+];
+const toolMarker = [
+  '[data-message-author-role="tool"]',
+  "[data-tool-name]",
+  "[data-tool-call-id]",
+  ...toolTestIds.map((id) => `[data-testid*="${id}" i]`),
+].join(",");
+const media = "img, picture, audio, video, canvas, iframe, object, embed";
+
+const unsupported = toolMarker + ", " + media;
+
+export function hasResponseCompletion(reply: HTMLElement) {
+  const turn = reply.closest(turnSelector);
+  if (!turn || turn.querySelectorAll(assistantSelector).length !== 1) return false;
+  const state = reply.closest("[data-talvt-turn-state]");
+  const terminal =
+    state &&
+    turn.contains(state) &&
+    ["complete", "completed"].includes(state.getAttribute("data-talvt-turn-state") ?? "");
+  return [
+    ...turn.querySelectorAll<HTMLElement>(
+      'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"]',
+    ),
+  ].some((button) => {
+    if (
+      button.closest(turnSelector) !== turn ||
+      button.closest(
+        messageSelector + ", " + textSelector + ', pre, code, [data-testid*="code-block" i]',
+      ) ||
+      !(reply.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+    )
+      return false;
+    if (button.dataset.testid === "copy-turn-action-button") return true;
+    return terminal && state.contains(button) && visible(button);
+  });
+}
+
+interface FormerMarker {
+  parent: Element;
+  position: Node;
+  marker: Element;
+}
+
+export function removedMarkers(changes: readonly MutationRecord[]): FormerMarker[] {
+  const result: FormerMarker[] = [];
+  for (const change of changes) {
+    const target = change.target;
+    if (!(target instanceof Element)) continue;
+    if (change.type === "attributes" && change.oldValue !== null) {
+      const name = change.attributeName;
+      if (
+        name === "data-tool-name" ||
+        name === "data-tool-call-id" ||
+        (name === "data-message-author-role" && change.oldValue === "tool") ||
+        (name === "data-testid" &&
+          toolTestIds.some((id) => change.oldValue!.toLowerCase().includes(id)))
+      ) {
+        result.push({ parent: target, position: target, marker: target });
+      }
+    }
+    for (const removed of change.removedNodes) {
+      if (!(removed instanceof Element)) continue;
+      const markers = removed.matches(unsupported)
+        ? [removed]
+        : removed.querySelectorAll(unsupported);
+      for (const marker of markers) {
+        // Never attribute a detached historical message or turn to its former parent.
+        if (!marker.closest(messageSelector + ", " + turnSelector))
+          result.push({ parent: target, position: change.previousSibling ?? target, marker });
+      }
+    }
+  }
+  return result;
+}
+
+// Partition sidecars by turn ownership, or by transcript position for unwrapped siblings.
+export function hasUnsupportedAttemptContent(
+  user: HTMLElement,
+  reply: HTMLElement | undefined,
+  after: HTMLElement | undefined,
+  before: WeakSet<Element>,
+  removed: readonly FormerMarker[],
+) {
+  const root = user.closest('main, [role="main"]') ?? document.body;
+  const userTurn = user.closest(turnSelector);
+  const replyTurn = reply?.closest(turnSelector);
+  function belongs(parent: Element, position: Node, existing: boolean) {
+    const owner = parent.closest(messageSelector);
+    if (owner) return owner === user || owner === reply;
+    if (existing) return false;
+    const turn = parent.closest(turnSelector);
+    if (turn) return turn === userTurn || turn === replyTurn;
+    return (
+      !parent.closest('form, nav, aside, header, footer, [role="navigation"]') &&
+      root.contains(position) &&
+      ((position !== root && position.contains(user)) ||
+        !!(user.compareDocumentPosition(position) & Node.DOCUMENT_POSITION_FOLLOWING)) &&
+      (!after || !!(after.compareDocumentPosition(position) & Node.DOCUMENT_POSITION_PRECEDING))
+    );
+  }
+
+  for (const marker of root.querySelectorAll(unsupported)) {
+    if (belongs(marker, marker, before.has(marker))) return true;
+  }
+  return removed.some(({ parent, position, marker }) =>
+    belongs(parent, position, before.has(marker)),
+  );
+}
+
+export function existingContentMarkers() {
+  return new WeakSet(document.querySelectorAll(unsupported));
+}
+
+export function unsupportedAtSend(editor: HTMLElement) {
+  const form = editor.closest("form");
+  if (editor.querySelector(media)) return true;
+  if (!form) return false;
+  return (
+    !!form.querySelector('[data-testid*="attachment" i], [data-testid*="file-preview" i]') ||
+    [...form.querySelectorAll<HTMLInputElement>('input[type="file"]')].some(
+      (input) => !!input.files?.length,
+    ) ||
+    [
+      ...form.querySelectorAll(
+        '[aria-pressed="true"],[aria-checked="true"],[data-state="on"],[aria-label$=", click to remove" i]',
+      ),
+    ].some(
+      (el) =>
+        el.matches(toolMarker) ||
+        /^(web search|search the web|deep research|agent mode|create image|voice mode)(?:,|$)/i.test(
+          el.getAttribute("aria-label") ?? "",
+        ),
+    )
+  );
 }
