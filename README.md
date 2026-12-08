@@ -5,7 +5,7 @@
 A privacy-first browser extension that makes the estimated electricity, water and carbon footprint of AI conversations visible.
 
 ## Status
-Phase 3 observes newly submitted ChatGPT requests using the visible page. Expand **EcoTrace AI** to pause observation, clear recent attempts, or export their metadata. Each tab keeps up to 20 attempts in memory until reload. For identified conversations, the widget shows partial estimated electricity and water totals using a June 2025 ChatGPT-wide per-query average. It reports estimated and unestimated attempts separately. Carbon remains unavailable. See the [methodology](docs/METHODOLOGY.md).
+Phase 4 observes newly submitted ChatGPT requests using the visible page. Look for the leaf indicator directly below the ChatGPT composer, or in the bottom-left corner on unsupported layouts. Expand **EcoTrace AI** for coverage, methodology, pause/resume, clear and metadata export. Press Escape to close it. Enable **Show estimates beside responses** to label eligible answers observed in this tab. This preference lasts until reload. Each tab keeps up to 20 attempts in memory until reload. For identified conversations, the widget shows partial estimated electricity and water totals using a June 2025 ChatGPT-wide per-query average. It reports estimated and unestimated attempts separately. Carbon remains unavailable. See the [methodology](docs/METHODOLOGY.md).
 
 ## MVP
 - ChatGPT text interactions observed locally in Chromium.

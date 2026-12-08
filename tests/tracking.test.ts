@@ -444,7 +444,7 @@ it("shows historical estimates for this conversation and preserves estimate meta
   expect(await totals.innerText()).toContain("latest 20 observed attempts across this tab");
   expect(await totals.innerText()).toContain("0.34 Wh");
   expect(await totals.innerText()).toContain("0.32 mL");
-  expect(await totals.innerText()).toContain("Carbon unavailable");
+  expect(await totals.innerText()).toMatch(/Carbon emissions\s+Unavailable/);
   const [record] = await records();
   expect(record.impact).toMatchObject({
     methodologyVersion: "1.0.0",
@@ -623,4 +623,31 @@ it("keeps code-block and generic Copy buttons from completing a response", async
     .last()
     .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
   await status("send · complete").waitFor();
+});
+
+it("labels only the observed eligible response and drops its badge on DOM identity changes", async () => {
+  await page.goto("https://chatgpt.com/c/badges");
+  await page.locator(".indicator").click();
+  await append(turn("assistant", "history", "Earlier answer", copy));
+  await send("New question");
+  await append(
+    turn("user", "u", "New question") + turn("assistant", "a", "New answer", copy) + stop,
+  );
+  await status("send · streaming").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  expect(await page.locator("ecotrace-response").count()).toBe(0);
+  const toggle = page.getByRole("checkbox", { name: "Show estimates beside responses" });
+  await toggle.check();
+  const badge = page.locator('article:has([data-message-id="a"]) button + ecotrace-response');
+  await badge.waitFor();
+  expect(await badge.locator("small").innerText()).toBe("Est. 0.34 Wh · 0.32 mL");
+  expect(await page.locator("ecotrace-response").count()).toBe(1);
+  await toggle.uncheck();
+  await badge.waitFor({ state: "detached" });
+  await toggle.check();
+  await badge.waitFor();
+  await page.locator('[data-message-id="a"]').evaluate((el) => el.replaceWith(el.cloneNode(true)));
+  await badge.waitFor({ state: "detached" });
+  expect(await page.locator("ecotrace-response").count()).toBe(0);
 });

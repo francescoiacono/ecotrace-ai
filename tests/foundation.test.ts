@@ -40,26 +40,29 @@ it("shows an empty disclosure, supports keyboard input and respects the system t
   const page = await browser.newPage();
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("https://chatgpt.com/");
-  const summary = page.locator("ecotrace-widget summary");
+  const summary = page.locator("ecotrace-widget .indicator");
   await summary.waitFor();
   await page.getByRole("textbox").focus();
   await page.keyboard.press("Tab");
   expect(await summary.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
   await page.keyboard.press("Enter");
   const message = page.getByText("Footprint estimates are unavailable.", { exact: false });
-  expect(await message.isVisible()).toBe(true);
+  await message.waitFor();
   for (const [theme, color] of [
     ["light", "rgb(255, 255, 255)"],
-    ["dark", "rgb(23, 37, 31)"],
+    ["dark", "rgb(41, 41, 41)"],
   ] as const) {
     await page.emulateMedia({ colorScheme: theme });
+    await page.locator(`ecotrace-widget[data-theme="${theme}"]`).waitFor();
     expect(
-      await page.locator("details").evaluate((el) => getComputedStyle(el).backgroundColor),
+      await page.locator(".panel").evaluate((el) => getComputedStyle(el).backgroundColor),
     ).toBe(color);
   }
   const bounds = await message.boundingBox();
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+  await summary.focus();
   await page.keyboard.press("Space");
+  await message.waitFor({ state: "hidden" });
   expect(await message.isVisible()).toBe(false);
   await page.close();
 });
@@ -67,7 +70,7 @@ it("shows an empty disclosure, supports keyboard input and respects the system t
 it("remounts one disclosure across SPA navigation without disturbing the composer", async () => {
   const page = await browser.newPage();
   await page.goto("https://chatgpt.com/c/first");
-  await page.locator("summary").click();
+  await page.locator(".indicator").click();
   const composer = page.getByRole("textbox");
   await composer.fill("Synthetic draft");
   for (const navigate of [
@@ -75,14 +78,75 @@ it("remounts one disclosure across SPA navigation without disturbing the compose
     () => page.evaluate(() => history.back()),
   ]) {
     await navigate();
-    await page.locator("details:not([open])").waitFor();
+    await page.locator("ecotrace-widget details:not([open])").first().waitFor();
     expect(await page.locator("ecotrace-widget").count()).toBe(1);
     expect(await composer.inputValue()).toBe("Synthetic draft");
     expect(await composer.evaluate((el) => el.matches(":focus"))).toBe(true);
-    await page.locator("summary").click();
+    await page.locator(".indicator").click();
     await composer.focus();
   }
   await page.goto("https://example.org/");
   expect(await page.locator("ecotrace-widget").count()).toBe(0);
+  await page.close();
+});
+
+it("moves one widget between the composer and bottom-left fallback and follows the host theme", async () => {
+  const page = await browser.newPage();
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("https://chatgpt.com/c/example");
+  const floating = page.locator('body > ecotrace-widget[data-placement="floating"]');
+  await floating.waitFor();
+  const bounds = await floating.boundingBox();
+  expect(bounds!.x).toBe(12);
+  expect(bounds!.y + bounds!.height).toBeCloseTo(628, 0);
+  await page.locator("main").evaluate((el) => {
+    el.innerHTML =
+      '<form style="margin-top:440px"><textarea id="prompt-textarea"></textarea><button>Send</button></form>';
+    document.documentElement.className = "dark";
+  });
+  const inline = page.locator('form + ecotrace-widget[data-placement="inline"]');
+  await inline.waitFor();
+  await inline.locator(".indicator").click();
+  const panel = inline.locator(".panel");
+  await panel.waitFor();
+  expect(await panel.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    "rgb(41, 41, 41)",
+  );
+  const box = await panel.boundingBox();
+  expect(box!.y + box!.height).toBeLessThanOrEqual((await page.locator("form").boundingBox())!.y);
+  await page.locator("form").evaluate((el) => el.replaceWith(el.cloneNode(true)));
+  await inline.waitFor();
+  expect(await page.locator("ecotrace-widget").count()).toBe(1);
+  await page.evaluate(() => {
+    document.documentElement.className = "light";
+  });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("ecotrace-widget")
+      ?.getAttribute("style")
+      ?.includes("color-scheme: light;"),
+  );
+  expect(await panel.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    "rgb(255, 255, 255)",
+  );
+  // ChatGPT may replace both the composer and its parent, detaching the widget.
+  await page.locator("main").evaluate((el) => {
+    const replacement = document.createElement("main");
+    replacement.append(el.querySelector("form")!.cloneNode(true));
+    el.replaceWith(replacement);
+  });
+  await inline.waitFor();
+  await panel.waitFor();
+  await panel.getByText("About these estimates").click();
+  await panel.getByRole("link", { name: /Sam Altman/ }).waitFor();
+  await panel.getByRole("button", { name: "Pause observation" }).click();
+  expect(await panel.getByRole("status").innerText()).toBe("Tracking paused");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  expect(await inline.locator(".indicator").evaluate((el) => el.matches(":focus"))).toBe(true);
+  await page.locator("form").evaluate((el) => el.remove());
+  await floating.waitFor();
+  expect(await page.locator("ecotrace-widget").count()).toBe(1);
   await page.close();
 });
