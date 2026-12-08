@@ -71,12 +71,22 @@ WXT 0.21.5 accepts Vite 8. The npm lockfile resolves WXT, the React plugin and V
 See the [architecture](docs/ARCHITECTURE.md), [methodology](docs/METHODOLOGY.md) and [contributor instructions](AGENTS.md).
 
 ## Roadmap
-1. Foundation and local installable extension shell.
-2. ChatGPT observation and request lifecycle.
-3. Versioned estimation engine and tests.
-4. In-chat widget and accessibility.
-5. Local history and export.
-6. Additional AI providers and browsers.
+
+| Phase | Milestone | Status |
+| --- | --- | --- |
+| 1 | [Foundation and local installable extension shell](https://github.com/francescoiacono/ecotrace-ai/issues/1) | Complete |
+| 2 | [ChatGPT observation and request lifecycle](https://github.com/francescoiacono/ecotrace-ai/issues/2) | Complete |
+| 3 | [Versioned estimation engine and tests](https://github.com/francescoiacono/ecotrace-ai/issues/3) | Complete |
+| 4 | [In-chat widget and accessibility](https://github.com/francescoiacono/ecotrace-ai/issues/4) | Complete |
+| 5 | [Persistent local storage and preferences](https://github.com/francescoiacono/ecotrace-ai/issues/5) | Planned |
+| 6 | [Architecture refactor and developer documentation](https://github.com/francescoiacono/ecotrace-ai/issues/11) | Planned |
+| 7 | [Historical conversation estimation](https://github.com/francescoiacono/ecotrace-ai/issues/12) | Planned |
+| 8 | [Multimodal and tool activity tracking](https://github.com/francescoiacono/ecotrace-ai/issues/13) | Planned |
+| 9 | [Advanced environmental estimation research](https://github.com/francescoiacono/ecotrace-ai/issues/14) | Planned |
+| 10 | [Historical footprint dashboard](https://github.com/francescoiacono/ecotrace-ai/issues/15) | Planned |
+| 11 | [Additional AI providers and browsers](https://github.com/francescoiacono/ecotrace-ai/issues/6) | Planned |
+
+Tracking and estimation remain separate: an observed interaction can be recorded without an environmental estimate. Retrospective estimates must be distinguishable from live observations and deduplicated. The architecture refactor is intentionally scheduled before expanding these capabilities; it preserves behaviour and privacy while making the codebase easier to extend.
 
 ## Licence
 MIT.
