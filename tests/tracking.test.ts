@@ -28,7 +28,7 @@ afterAll(async () => {
 beforeEach(async () => {
   page = await context.newPage();
   await page.goto("https://chatgpt.com/");
-  await page.locator("ecotrace-widget summary").first().click();
+  await openSettings();
 });
 afterEach(async () => {
   await page.close();
@@ -48,6 +48,13 @@ async function append(html: string) {
 async function send(text: string) {
   await page.locator("textarea").first().fill(text);
   await page.locator('[data-testid="send-button"]').click();
+}
+async function openSettings() {
+  await page.locator("ecotrace-widget .indicator").click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+}
+async function backToOverview() {
+  await page.getByRole("button", { name: "Back to overview" }).click();
 }
 function status(label: string) {
   return page.getByText(label, { exact: true });
@@ -71,6 +78,7 @@ it("ignores hydration and unrelated turns; upserts streamed text, model and timi
   await append(turn("user", "new-user", "Synthetic question") + stop);
   await status("send · pending").waitFor();
   await page.evaluate(() => history.replaceState(null, "", "/c/synthetic-chat?private=discard"));
+  await openSettings();
   await append(turn("assistant", "new-answer", "Half"));
   await status("send · streaming").waitFor({ state: "attached" });
   await page.locator('[data-message-id="new-answer"]').evaluate((el) => {
@@ -83,12 +91,6 @@ it("ignores hydration and unrelated turns; upserts streamed text, model and timi
     .last()
     .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
   await status("send · complete").waitFor({ state: "attached" });
-  await page
-    .locator("ecotrace-widget details")
-    .first()
-    .evaluate((el) => {
-      (el as HTMLDetailsElement).open = true;
-    });
   const data = await records();
   expect(data).toHaveLength(1);
   expect(data[0]).toMatchObject({
@@ -111,11 +113,13 @@ it("tracks the attribute-less transcript through the placeholder new-chat route"
   await append('<button aria-label="Stop" hidden>Stop</button>');
   await send("Fresh question");
   await page.evaluate(() => history.replaceState(null, "", "/c/local-chatgpt%3Atemp-1"));
+  await openSettings();
   await append(
     `<div data-turn-key="t"><div data-talvt-turn-state="in_progress"><div data-accepted-prompt-id="new-user"><div class="whitespace-pre-wrap">Fresh question</div></div><span id="slot"></span></div></div><button aria-label="Stop">Stop</button>`,
   );
   await status("send · pending").waitFor({ state: "attached" });
   await page.evaluate(() => history.replaceState(null, "", "/c/real-chat"));
+  await openSettings();
   await page.locator("#slot").evaluate((el, html) => (el.outerHTML = html), reply("One"));
   await status("send · streaming").waitFor({ state: "attached" });
   await page.locator("[data-dil-response] p").evaluate((el) => (el.textContent = "One two"));
@@ -127,12 +131,6 @@ it("tracks the attribute-less transcript through the placeholder new-chat route"
     el.insertAdjacentHTML("beforeend", '<button aria-label="Copy">Copy</button>');
   });
   await status("send · complete").waitFor({ state: "attached" });
-  await page
-    .locator("ecotrace-widget details")
-    .first()
-    .evaluate((el) => {
-      (el as HTMLDetailsElement).open = true;
-    });
   const data = await records();
   expect(data).toHaveLength(1);
   expect(data[0]).toMatchObject({
@@ -146,7 +144,7 @@ it("tracks the attribute-less transcript through the placeholder new-chat route"
 
 it("separates regeneration and confirmed edits, stops partial replies, and closes interrupted attempts on navigation", async () => {
   await page.goto("https://chatgpt.com/c/first");
-  await page.locator("ecotrace-widget summary").first().click();
+  await openSettings();
   await append(turn("user", "u", "Old draft") + turn("assistant", "a", "Old reply", regen));
   await page.getByText("Try again").click();
   await page
@@ -174,13 +172,8 @@ it("separates regeneration and confirmed edits, stops partial replies, and close
   );
   await status("edit · streaming").waitFor();
   await page.evaluate(() => history.pushState(null, "", "/c/second"));
+  await openSettings();
   await status("edit · unknown").waitFor({ state: "attached" });
-  await page
-    .locator("ecotrace-widget details")
-    .first()
-    .evaluate((el) => {
-      (el as HTMLDetailsElement).open = true;
-    });
   const data = await records();
   expect(data.map((r: { status: string }) => r.status)).toEqual(["stopped", "unknown"]);
   expect(data[0].attemptId).not.toBe(data[1].attemptId);
@@ -395,13 +388,8 @@ it("correlates an ID-less echoed send once and distinguishes static text from ob
     endedAtMs: null,
   });
   await page.evaluate(() => history.pushState(null, "", "/settings"));
+  await openSettings();
   await status("send · unknown").waitFor({ state: "attached" });
-  await page
-    .locator("ecotrace-widget details")
-    .first()
-    .evaluate((el) => {
-      (el as HTMLDetailsElement).open = true;
-    });
   const output = await records();
   expect(output).toHaveLength(1);
   expect(output[0]).toMatchObject({
@@ -429,7 +417,7 @@ it("does not reuse rehydrated history, including identical prompt text, for an I
 
 it("shows historical estimates for this conversation and preserves estimate metadata in exports", async () => {
   await page.goto("https://chatgpt.com/c/estimated");
-  await page.locator("ecotrace-widget summary").first().click();
+  await openSettings();
   await send("Synthetic text");
   await append(
     turn("user", "user-a", "Synthetic text") +
@@ -439,12 +427,17 @@ it("shows historical estimates for this conversation and preserves estimate meta
   await status("send · streaming").waitFor();
   await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
   await status("send · complete").waitFor();
+  await backToOverview();
   const totals = page.getByRole("region", { name: "Estimated conversation totals" });
-  expect(await totals.innerText()).toContain("1 estimated · 0 unestimated");
-  expect(await totals.innerText()).toContain("latest 20 observed attempts across this tab");
+  expect(await totals.innerText()).toContain("1 of 1 request");
   expect(await totals.innerText()).toContain("0.34 Wh");
   expect(await totals.innerText()).toContain("0.32 mL");
-  expect(await totals.innerText()).toContain("Carbon unavailable");
+  await page.getByRole("button", { name: "About estimates" }).click();
+  const about = page.getByRole("region", { name: "About estimates" });
+  expect(await about.innerText()).toContain("latest 20 observed attempts across this tab");
+  expect(await about.innerText()).toMatch(/Carbon emissions\s+Unavailable/);
+  await backToOverview();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const [record] = await records();
   expect(record.impact).toMatchObject({
     methodologyVersion: "1.0.0",
@@ -453,8 +446,8 @@ it("shows historical estimates for this conversation and preserves estimate meta
   });
   await page.evaluate(() => history.pushState(null, "", "/c/other"));
   await page.locator("ecotrace-widget details:not([open])").first().waitFor();
-  await page.locator("ecotrace-widget summary").first().click();
-  expect(await totals.innerText()).toContain("0 estimated · 0 unestimated");
+  await page.locator(".indicator").click();
+  expect(await totals.innerText()).toContain("0 of 0 requests");
   expect(await totals.innerText()).not.toContain("0.34 Wh");
 });
 
@@ -462,7 +455,7 @@ it.each(["composer tool", "attachment", "intervening tool", "turn tool"])(
   "keeps %s unestimated even if its marker disappears before completion",
   async (kind) => {
     await page.goto("https://chatgpt.com/c/tool");
-    await page.locator("ecotrace-widget summary").first().click();
+    await openSettings();
     if (kind === "composer tool" || kind === "attachment") {
       await page
         .locator("form")
@@ -507,9 +500,10 @@ it.each(["composer tool", "attachment", "intervening tool", "turn tool"])(
       modality: "unsupported",
       impact: { water: { value: null }, electricity: { value: null } },
     });
+    await backToOverview();
     expect(
       await page.getByRole("region", { name: "Estimated conversation totals" }).innerText(),
-    ).toContain("0 estimated · 1 unestimated");
+    ).toContain("0 of 1 request");
   },
 );
 
@@ -623,4 +617,31 @@ it("keeps code-block and generic Copy buttons from completing a response", async
     .last()
     .evaluate((el, html) => el.insertAdjacentHTML("beforeend", html), copy);
   await status("send · complete").waitFor();
+});
+
+it("labels only the observed eligible response and drops its badge on DOM identity changes", async () => {
+  await page.goto("https://chatgpt.com/c/badges");
+  await openSettings();
+  await append(turn("assistant", "history", "Earlier answer", copy));
+  await send("New question");
+  await append(
+    turn("user", "u", "New question") + turn("assistant", "a", "New answer", copy) + stop,
+  );
+  await status("send · streaming").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  expect(await page.locator("ecotrace-response").count()).toBe(0);
+  const toggle = page.getByRole("checkbox", { name: "Show estimates beside responses" });
+  await toggle.check();
+  const badge = page.locator('article:has([data-message-id="a"]) button + ecotrace-response');
+  await badge.waitFor();
+  expect(await badge.locator("small").innerText()).toBe("Est. 0.34 Wh · 0.32 mL");
+  expect(await page.locator("ecotrace-response").count()).toBe(1);
+  await toggle.uncheck();
+  await badge.waitFor({ state: "detached" });
+  await toggle.check();
+  await badge.waitFor();
+  await page.locator('[data-message-id="a"]').evaluate((el) => el.replaceWith(el.cloneNode(true)));
+  await badge.waitFor({ state: "detached" });
+  expect(await page.locator("ecotrace-response").count()).toBe(0);
 });

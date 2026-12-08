@@ -2,7 +2,9 @@
 
 ## Extension shell
 
-Chromium injects `entrypoints/chatgpt.content/index.tsx` into the top-level ChatGPT page through a static HTTPS match. The content script attaches a Shadow DOM host to the body and renders `src/ui/Widget.tsx` with a bundled Panda stylesheet. The widget uses a native disclosure and keeps its controls outside ChatGPT's composer. On a pathname change, it unmounts the React root and mounts a fresh disclosure. WXT context invalidation removes the widget.
+Chromium injects `entrypoints/chatgpt.content/index.tsx` into the top-level ChatGPT page through a static HTTPS match. The content script creates one Shadow DOM host, React root and bundled Panda stylesheet. The ChatGPT integration in `src/platforms/chatgpt/widget.ts` places the host immediately after a unique recognized composer form when its parent layout can accept another row. Otherwise the indicator floats at the bottom-left. Mutation, resize and scroll events coalesce into animation frames to reconcile placement, theme and panel bounds. The panel uses the browser top layer to avoid clipping and leaves the composer accessible. It opens above the form when space allows. Host theme markers and color scheme take precedence over the system preference. Navigation resets the disclosure and response bindings, while records, pause state and the response-label preference live in tab memory. WXT invalidation disconnects observers and removes the UI.
+
+`src/ui/Widget.tsx` renders metrics, coverage, methodology, controls and a slot for development diagnostics independently of host selectors. The optional response label starts disabled. On eligible completion the observer supplies the correlated assistant element alongside its metadata. The integration keeps a weak reference and checks its identity, conversation and response action before attaching a label. Clearing or evicting records removes their labels. DOM replacement never binds an old estimate to a newly hydrated answer. DOM references do not enter exports.
 
 ## Phase 2 observation
 

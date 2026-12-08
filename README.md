@@ -5,7 +5,7 @@
 A privacy-first browser extension that makes the estimated electricity, water and carbon footprint of AI conversations visible.
 
 ## Status
-Phase 3 observes newly submitted ChatGPT requests using the visible page. Expand **EcoTrace AI** to pause observation, clear recent attempts, or export their metadata. Each tab keeps up to 20 attempts in memory until reload. For identified conversations, the widget shows partial estimated electricity and water totals using a June 2025 ChatGPT-wide per-query average. It reports estimated and unestimated attempts separately. Carbon remains unavailable. See the [methodology](docs/METHODOLOGY.md).
+Phase 4 observes newly submitted ChatGPT requests using the visible page. Look for the leaf indicator directly below the ChatGPT composer, or in the bottom-left corner on unsupported layouts. Expand **EcoTrace AI** for estimated electricity, water and request coverage. Open **Settings** to pause, resume, clear or export. **About estimates** explains the method, source, carbon availability and retention limit. Press Escape to close it. In **Settings**, enable **Show estimates beside responses** to label eligible answers observed in this tab. This preference lasts until reload. Each tab keeps up to 20 attempts in memory until reload. For identified conversations, the widget shows partial estimated electricity and water totals using a June 2025 ChatGPT-wide per-query average. Coverage shows how many observed requests received an estimate. Carbon remains unavailable. See the [methodology](docs/METHODOLOGY.md).
 
 ## MVP
 - ChatGPT text interactions observed locally in Chromium.
@@ -46,11 +46,11 @@ On Linux CI, use `npx playwright install --with-deps chromium`. `npm test` build
 ### Validate observations in ChatGPT
 
 1. Run `npx wxt build --mode development`, then load `.output/chrome-mv3-dev` unpacked in a separate Chromium profile. Enable only one EcoTrace build in that profile. Refresh ChatGPT and expand the **EcoTrace AI** widget inside the page.
-2. Open a conversation containing older messages. **Observation diagnostics** should stay empty. Send a new text prompt. Expand the attempt to see the conversation ID, observed model label when available, and rough visible token estimates. While the reply streams, check that the same attempt updates.
+2. Open a conversation containing older messages. In **Settings**, **Observation diagnostics** should stay empty. Send a new text prompt. Expand the attempt to see the conversation ID, observed model label when available, and rough visible token estimates. While the reply streams, check that the same attempt updates.
 3. Stop one response, regenerate another, and submit an edited prompt. Check the action and terminal state for each attempt. Navigate away during generation to check for an incomplete (`unknown`) attempt. A newly created chat can acquire a conversation ID while the first response is streaming.
 4. Pause observation and send another message. Resume and check that the paused interaction stays absent. **Export metadata** downloads the retained records as JSON. **Clear observations** discards them and cancels any active observation.
 
-If a send produces no observation, expand **Adapter debugging** and choose **Inspect current DOM**. This refreshes visible/total counts for the supported controls, message roles, IDs and text wrappers. After a test send, reopen the panel if navigation collapsed the widget. Check the following fields in order:
+If a send produces no observation, open **Settings**, expand **Adapter debugging** and choose **Inspect current DOM**. This refreshes visible/total counts for the supported controls, message roles, IDs and text wrappers. After a test send, reopen the panel if navigation collapsed the widget. Check the following fields in order:
 
 | Field | What to check |
 | --- | --- |

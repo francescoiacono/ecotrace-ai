@@ -112,9 +112,9 @@ const media = "img, picture, audio, video, canvas, iframe, object, embed";
 
 const unsupported = toolMarker + ", " + media;
 
-export function hasResponseCompletion(reply: HTMLElement) {
+export function responseCompletionControl(reply: HTMLElement) {
   const turn = reply.closest(turnSelector);
-  if (!turn || turn.querySelectorAll(assistantSelector).length !== 1) return false;
+  if (!turn || turn.querySelectorAll(assistantSelector).length !== 1) return undefined;
   const state = reply.closest("[data-talvt-turn-state]");
   const terminal =
     state &&
@@ -124,7 +124,7 @@ export function hasResponseCompletion(reply: HTMLElement) {
     ...turn.querySelectorAll<HTMLElement>(
       'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"]',
     ),
-  ].some((button) => {
+  ].find((button) => {
     if (
       button.closest(turnSelector) !== turn ||
       button.closest(

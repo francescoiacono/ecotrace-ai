@@ -5,7 +5,7 @@ import {
   composerSelector,
   sendSelector,
   formSendSelector,
-  hasResponseCompletion,
+  responseCompletionControl,
   conversationId,
   editorText,
   estimateVisibleTokens,
@@ -45,7 +45,7 @@ interface Attempt {
 
 // DOM signals vary by ChatGPT release. Missing evidence leaves the attempt incomplete.
 export function observeChatGPT(
-  onObservation: (record: Observation) => void,
+  onObservation: (record: Observation, completedReply?: HTMLElement) => void,
   instrumentation?: AdapterDebug,
 ) {
   const debug = import.meta.env.MODE === "development" ? instrumentation : undefined;
@@ -67,12 +67,16 @@ export function observeChatGPT(
       });
   });
 
-  function publish(a: Attempt) {
+  function publish(a: Attempt, completedReply?: HTMLElement) {
     a.published = true;
-    onObservation({ ...a.record });
+    onObservation({ ...a.record }, completedReply);
   }
 
-  function finish(status: "complete" | "unknown" | "stopped", reason: Reason = "None") {
+  function finish(
+    status: "complete" | "unknown" | "stopped",
+    reason: Reason = "None",
+    completedReply?: HTMLElement,
+  ) {
     const a = active;
     active = undefined;
     observer.disconnect();
@@ -98,7 +102,7 @@ export function observeChatGPT(
       (a.record.evidence === "visible-text-growth" && status === "unknown")
         ? null
         : Math.max(0, a.record.endedAtMs - a.record.startedAtMs);
-    publish(a);
+    publish(a, completedReply);
   }
 
   function deadline() {
@@ -214,7 +218,7 @@ export function observeChatGPT(
       !!reply?.querySelector(".result-streaming") || !!reply?.matches(".result-streaming");
     const busy = stopVisible || marker;
     const turn = reply?.closest(turnSelector);
-    const copy = !!reply && hasResponseCompletion(reply);
+    const copy = reply && responseCompletionControl(reply);
     debug?.update({
       user: "Matched",
       assistant: !!reply,
@@ -261,7 +265,7 @@ export function observeChatGPT(
     }
     if (turn?.querySelector('[role="alert"], [data-testid="conversation-turn-error"]'))
       return finish("unknown", "Response error");
-    if (!busy && output && copy) finish("complete");
+    if (!busy && output && copy) finish("complete", "None", reply);
   }
 
   function start(action: Observation["action"], input: string, source?: HTMLElement) {
