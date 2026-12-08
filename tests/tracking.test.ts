@@ -737,7 +737,11 @@ it("classifies an inline edit submitted from a transcript form as an edit, not a
   await status("edit · complete").waitFor({ state: "attached" });
   const data = await records();
   expect(data).toHaveLength(1);
-  expect(data[0]).toMatchObject({ action: "edit", status: "complete", impact: { exclusion: null } });
+  expect(data[0]).toMatchObject({
+    action: "edit",
+    status: "complete",
+    impact: { exclusion: null },
+  });
 });
 
 it("breaks coverage down by exclusion reason and separates unmatched request actions", async () => {
@@ -751,7 +755,9 @@ it("breaks coverage down by exclusion reason and separates unmatched request act
   await expect.poll(() => completed("send · complete").count()).toBe(1);
   await send("Media prompt");
   await append(
-    turn("user", "u2", "Media prompt") + turn("assistant", "a2", "Text<canvas></canvas>", copy) + stop,
+    turn("user", "u2", "Media prompt") +
+      turn("assistant", "a2", "Text<canvas></canvas>", copy) +
+      stop,
   );
   await expect.poll(() => completed("send · streaming").count()).toBe(1);
   await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
@@ -774,8 +780,8 @@ it("breaks coverage down by exclusion reason and separates unmatched request act
   await toggle.click();
   expect(await toggle.getAttribute("aria-expanded")).toBe("true");
   const observation = page.getByRole("region", { name: "Observation coverage" });
-  await expect.poll(() => observation.innerText()).toMatch(/Request actions not matched\s+1/);
-  expect(await observation.innerText()).toMatch(/Requests tracked in this tab\s+3/);
+  await expect.poll(() => observation.innerText()).toMatch(/Recognized actions not matched\s+1/);
+  expect(await observation.innerText()).toMatch(/Requests tracked in this conversation\s+3/);
   const estimation = await page.getByRole("region", { name: "Estimation breakdown" }).innerText();
   expect(estimation).toMatch(/Estimated\s+1/);
   expect(estimation).toMatch(/Interrupted response\s+1/);
@@ -789,4 +795,79 @@ it("breaks coverage down by exclusion reason and separates unmatched request act
   await backToOverview();
   await toggle.click();
   expect(await observation.innerText()).not.toContain("not matched");
+});
+
+// Fast-forward past the two-minute intent deadline, then let scheduled page work run again:
+// once the budget is spent, virtual time stays paused and deferred renders never flush.
+async function expireIntent() {
+  const session = await context.newCDPSession(page);
+  const expired = new Promise((resolve) =>
+    session.once("Emulation.virtualTimeBudgetExpired", resolve),
+  );
+  await session.send("Emulation.setVirtualTimePolicy", { policy: "advance", budget: 125000 });
+  await expired;
+  await session.send("Emulation.setVirtualTimePolicy", { policy: "advance" });
+}
+async function breakdown() {
+  const back = page.getByRole("button", { name: "Back to overview" });
+  if (await back.count()) await back.click();
+  await page.getByRole("button", { name: /Estimation coverage/ }).click();
+  return page.getByRole("region", { name: "Observation coverage" });
+}
+
+it("keeps unmatched actions without a conversation ID apart, and lets Clear remove counts alone", async () => {
+  // The new-chat page has no conversation ID yet.
+  await send("Lost new-chat prompt");
+  await expireIntent();
+  const observation = await breakdown();
+  await expect.poll(() => observation.innerText()).toMatch(/Not matched, no conversation ID\s+1/);
+  expect(await observation.innerText()).not.toContain("Recognized actions not matched");
+  expect(await page.locator("#coverage-breakdown").innerText()).toContain(
+    "Other missed interactions are not counted",
+  );
+  // The tab-level count stays separate from an identified conversation's own count.
+  await page.evaluate(() => history.pushState(null, "", "/c/identified"));
+  await page.locator("ecotrace-widget details:not([open])").first().waitFor();
+  await page.locator(".indicator").click();
+  const identified = await breakdown();
+  expect(await identified.innerText()).toMatch(/Not matched, no conversation ID\s+1/);
+  expect(await identified.innerText()).toMatch(/Requests tracked in this conversation\s+0/);
+  expect(await identified.innerText()).not.toContain("Recognized actions not matched");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
+  await page.getByRole("button", { name: "Clear observations" }).click();
+  expect(await page.getByRole("button", { name: "Clear observations" }).count()).toBe(0);
+  const cleared = await breakdown();
+  expect(await cleared.innerText()).not.toContain("not matched");
+});
+
+it("counts a recognized retry that fails correlation once, without recording or disturbing an attempt", async () => {
+  await page.goto("https://chatgpt.com/c/retry");
+  await openSettings();
+  // A retry control with no preceding prompt cannot be correlated.
+  await page
+    .locator("main")
+    .evaluate(
+      (main, html) => main.insertAdjacentHTML("afterbegin", html),
+      turn("assistant", "orphan", "Orphan", regen),
+    );
+  await send("Real prompt");
+  await append(turn("user", "u", "Real prompt") + turn("assistant", "a", "Answer", copy) + stop);
+  await status("send · streaming").waitFor();
+  // While a reply is generating the retry is rejected outright and not counted.
+  await page.getByText("Try again", { exact: true }).click();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await status("send · complete").waitFor();
+  await page.getByText("Try again", { exact: true }).click();
+  const data = await records();
+  expect(data).toHaveLength(1);
+  expect(data[0]).toMatchObject({
+    action: "send",
+    status: "complete",
+    impact: { exclusion: null },
+  });
+  const observation = await breakdown();
+  expect(await observation.innerText()).toMatch(/Recognized actions not matched\s+1/);
+  expect(await observation.innerText()).toMatch(/Requests tracked in this conversation\s+1/);
+  expect(await observation.innerText()).not.toContain("no conversation ID");
 });

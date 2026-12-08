@@ -276,15 +276,15 @@ export function observeChatGPT(
     if (!busy && output && copy) finish("complete", "None", reply);
   }
 
+  function supportedRoute() {
+    const path = location.pathname;
+    return path === "/" || !!conversationId(path) || pendingConversation(path);
+  }
+
   function start(action: Observation["action"], input: string, source?: HTMLElement) {
     if (paused) return;
     if (!input) return debug?.reject("Empty draft");
-    if (
-      location.pathname !== "/" &&
-      !conversationId(location.pathname) &&
-      !pendingConversation(location.pathname)
-    )
-      return debug?.reject("Unsupported route");
+    if (!supportedRoute()) return debug?.reject("Unsupported route");
     if (generating()) return debug?.reject("Generation already active");
     if (active) {
       if (active.record.action === action && active.draft === input && !active.published)
@@ -381,7 +381,12 @@ export function observeChatGPT(
         const control = turn ? button : trigger && trigger.closest(turnSelector) ? trigger : null;
         const previous = control && userBefore(control);
         if (previous) start("regenerate", messageText(previous), previous);
-        else debug?.reject("No matching user turn for retry");
+        else if (generating()) debug?.reject("Generation already active");
+        else {
+          // A recognized retry that cannot be tied to a prompt: count it, never record it.
+          debug?.reject("No matching user turn for retry");
+          if (supportedRoute()) onUntracked?.(conversationId(location.pathname));
+        }
         return;
       }
     }

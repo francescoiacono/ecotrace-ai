@@ -28,7 +28,7 @@ type View = "overview" | "settings" | "about";
 interface WidgetProps {
   diagnostics: ReactNode;
   records: EstimatedObservation[];
-  untrackedActions: number;
+  unmatched: Unmatched;
   conversationId: string | null;
   paused: boolean;
   responseIndicators: boolean;
@@ -97,16 +97,24 @@ const gapLabels: Record<CoverageGap, string> = {
   "incompatible-method": "Different method version",
 };
 
+// Recognized request actions that never matched a new request. Only actions the adapter
+// recognizes are counted, so interactions it cannot see are absent here, not zero.
+interface Unmatched {
+  conversation: number;
+  unidentified: number;
+  any: boolean;
+}
+
 function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 function Coverage({
   totals,
-  untrackedActions,
+  unmatched,
 }: {
   totals: ReturnType<typeof conversationTotals>;
-  untrackedActions: number;
+  unmatched: Unmatched;
 }) {
   const [expanded, setExpanded] = useState(false);
   const count = totals.estimated + totals.unestimated;
@@ -138,13 +146,19 @@ function Coverage({
             <h3>Observation</h3>
             <dl>
               <div>
-                <dt>Requests tracked in this tab</dt>
+                <dt>Requests tracked in this conversation</dt>
                 <dd>{count}</dd>
               </div>
-              {untrackedActions > 0 && (
+              {unmatched.conversation > 0 && (
                 <div>
-                  <dt>Request actions not matched</dt>
-                  <dd>{untrackedActions}</dd>
+                  <dt>Recognized actions not matched</dt>
+                  <dd>{unmatched.conversation}</dd>
+                </div>
+              )}
+              {unmatched.unidentified > 0 && (
+                <div>
+                  <dt>Not matched, no conversation ID</dt>
+                  <dd>{unmatched.unidentified}</dd>
                 </div>
               )}
             </dl>
@@ -166,8 +180,8 @@ function Coverage({
           </section>
           <p className={muted}>
             Unestimated requests are excluded from totals, not counted as zero.
-            {untrackedActions > 0 &&
-              " Unmatched actions could not be tied to a new request and are not tracked."}
+            {(unmatched.conversation > 0 || unmatched.unidentified > 0) &&
+              " Unmatched counts cover only send, edit and retry actions the extension recognized but could not tie to a new request. Other missed interactions are not counted."}
           </p>
         </div>
       )}
@@ -189,7 +203,7 @@ function exportMetadata(records: EstimatedObservation[]) {
 export function Widget({
   diagnostics,
   records,
-  untrackedActions,
+  unmatched,
   conversationId,
   paused,
   togglePause,
@@ -320,7 +334,7 @@ export function Widget({
               <Metric icon={Zap} label="Electricity" value={totals.electricityWh} unit="Wh" />
               <Metric icon={Droplets} label="Water" value={totals.waterMl} unit="mL" />
             </div>
-            <Coverage totals={totals} untrackedActions={untrackedActions} />
+            <Coverage totals={totals} unmatched={unmatched} />
             <footer className={spread + " separated"}>
               <output className={row}>
                 <i className={paused ? "dot paused" : "dot"} />
@@ -368,16 +382,16 @@ export function Widget({
                 {paused ? "Resume observation" : "Pause observation"}
               </button>
               {records.length > 0 && (
-                <>
-                  <button onClick={() => exportMetadata(records)}>
-                    <Download size={14} />
-                    Export metadata
-                  </button>
-                  <button onClick={clear}>
-                    <Trash2 size={14} />
-                    Clear observations
-                  </button>
-                </>
+                <button onClick={() => exportMetadata(records)}>
+                  <Download size={14} />
+                  Export metadata
+                </button>
+              )}
+              {(records.length > 0 || unmatched.any) && (
+                <button onClick={clear}>
+                  <Trash2 size={14} />
+                  Clear observations
+                </button>
               )}
             </div>
             {diagnostics}
