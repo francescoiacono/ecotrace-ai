@@ -631,7 +631,6 @@ it("labels only the observed eligible response and drops its badge on DOM identi
   await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
   await status("send · complete").waitFor();
   expect(await page.locator("ecotrace-response").count()).toBe(0);
-  await backToOverview();
   const toggle = page.getByRole("checkbox", { name: "Show estimates beside responses" });
   await toggle.check();
   const badge = page.locator('article:has([data-message-id="a"]) button + ecotrace-response');

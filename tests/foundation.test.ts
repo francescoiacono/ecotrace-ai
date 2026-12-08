@@ -101,6 +101,8 @@ it("moves one widget between the composer and bottom-left fallback and follows t
   const bounds = await floating.boundingBox();
   expect(bounds!.x).toBe(12);
   expect(bounds!.y + bounds!.height).toBeCloseTo(628, 0);
+  // Document resets reach the custom-element host, including its margin and padding.
+  await page.addStyleTag({ content: "* { margin: 0; padding: 0; }" });
   await page.locator("main").evaluate((el) => {
     el.innerHTML =
       '<form style="margin-top:440px"><textarea id="prompt-textarea"></textarea><button>Send</button></form>';
@@ -110,7 +112,7 @@ it("moves one widget between the composer and bottom-left fallback and follows t
   await inline.waitFor();
   const composerBox = (await page.locator("form").boundingBox())!;
   const indicatorBox = (await inline.locator(".indicator").boundingBox())!;
-  expect(indicatorBox.y - composerBox.y - composerBox.height).toBeGreaterThanOrEqual(14);
+  expect(indicatorBox.y - composerBox.y - composerBox.height).toBeGreaterThanOrEqual(16);
   await inline.locator(".indicator").click();
   const panel = inline.locator(".panel");
   await panel.waitFor();
@@ -147,7 +149,7 @@ it("moves one widget between the composer and bottom-left fallback and follows t
   const back = panel.getByRole("button", { name: "Back to overview" });
   expect(await panel.getByRole("button", { name: "Pause observation" }).count()).toBe(0);
   expect(await panel.getByText("Carbon emissions").count()).toBe(0);
-  await panel.getByRole("checkbox").check();
+  expect(await panel.getByRole("checkbox").count()).toBe(0);
   await about.focus();
   await page.keyboard.press("Enter");
   expect(await back.evaluate((el) => el.matches(":focus"))).toBe(true);
@@ -156,17 +158,18 @@ it("moves one widget between the composer and bottom-left fallback and follows t
   await back.click();
   expect(await about.evaluate((el) => el.matches(":focus"))).toBe(true);
   await settings.click();
+  await panel.getByRole("checkbox").check();
   await panel.getByRole("button", { name: "Pause observation" }).click();
   await back.click();
   expect(await settings.evaluate((el) => el.matches(":focus"))).toBe(true);
   expect(await panel.getByRole("status").innerText()).toBe("Tracking paused");
-  expect(await panel.getByRole("checkbox").isChecked()).toBe(true);
   await settings.click();
+  expect(await panel.getByRole("checkbox").isChecked()).toBe(true);
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });
   expect(await inline.locator(".indicator").evaluate((el) => el.matches(":focus"))).toBe(true);
   await page.keyboard.press("Enter");
-  await panel.getByRole("checkbox").waitFor();
+  await settings.waitFor();
   expect(await settings.isVisible()).toBe(true);
   await page.locator("form").evaluate((el) => el.remove());
   await floating.waitFor();

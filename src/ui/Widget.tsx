@@ -239,10 +239,6 @@ export function Widget({
                 value={totals.estimated}
               />
             </div>
-            <label className={row}>
-              <input type="checkbox" checked={responseIndicators} onChange={toggleIndicators} />{" "}
-              Show estimates beside responses
-            </label>
             <footer className={spread + " separated"}>
               <output className={row}>
                 <i className={paused ? "dot paused" : "dot"} />
@@ -280,6 +276,10 @@ export function Widget({
         )}
         {view === "settings" && (
           <>
+            <label className={row}>
+              <input type="checkbox" checked={responseIndicators} onChange={toggleIndicators} />{" "}
+              Show estimates beside responses
+            </label>
             <div className="controls">
               <button onClick={togglePause}>
                 {paused ? <Play size={14} /> : <Pause size={14} />}{" "}

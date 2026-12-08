@@ -19,8 +19,11 @@
   justify-content: center;
   width: 100%;
   margin: 0 auto 6px;
-  padding-top: 14px;
   z-index: auto;
+}
+/* Keep the composer gap inside the shadow tree so page resets cannot remove it. */
+:host([data-placement="inline"]) > details {
+  padding-top: 16px;
 }
 * {
   box-sizing: border-box;
