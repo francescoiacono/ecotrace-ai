@@ -51,6 +51,7 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
     const below = innerHeight - indicator.bottom;
     const above = top >= 240 || top >= below;
     const width = Math.min(408, innerWidth - 24);
+    const gap = form ? 12 : 6;
     host.style.setProperty(
       "--panel-left",
       Math.max(
@@ -58,9 +59,9 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
         Math.min(innerWidth - width - 12, indicator.left + indicator.width / 2 - width / 2),
       ) + "px",
     );
-    host.style.setProperty("--panel-top", above ? "auto" : indicator.bottom + 6 + "px");
-    host.style.setProperty("--panel-bottom", above ? innerHeight - top + 6 + "px" : "auto");
-    host.style.setProperty("--panel-height", Math.max(0, (above ? top : below) - 18) + "px");
+    host.style.setProperty("--panel-top", above ? "auto" : indicator.bottom + gap + "px");
+    host.style.setProperty("--panel-bottom", above ? innerHeight - top + gap + "px" : "auto");
+    host.style.setProperty("--panel-height", Math.max(0, (above ? top : below) - gap - 12) + "px");
   }
   function sync() {
     frame = 0;

@@ -18,7 +18,8 @@
   display: flex;
   justify-content: center;
   width: 100%;
-  margin: 6px auto;
+  margin: 0 auto 6px;
+  padding-top: 14px;
   z-index: auto;
 }
 * {
@@ -108,8 +109,7 @@ a:focus-visible {
 .dot.paused {
   background: var(--colors-muted);
 }
-.separated,
-.controls {
+.separated {
   border-top: 1px solid var(--colors-edge);
   padding-top: 12px;
 }
@@ -127,7 +127,7 @@ progress {
   height: 6px;
   display: block;
   appearance: none;
-  margin: 9px 0;
+  margin: 6px 0 0;
 }
 progress::-webkit-progress-bar {
   background: var(--colors-card);
@@ -137,16 +137,10 @@ progress::-webkit-progress-value {
   background: var(--colors-brand);
   border-radius: 8px;
 }
-.method summary,
 .controls {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.method summary svg:last-child {
-  margin-left: auto;
-}
-.controls {
   flex-wrap: wrap;
 }
 input {

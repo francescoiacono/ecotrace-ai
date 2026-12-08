@@ -46,7 +46,7 @@ it("shows an empty disclosure, supports keyboard input and respects the system t
   await page.keyboard.press("Tab");
   expect(await summary.evaluate((el) => el.matches(":focus-visible"))).toBe(true);
   await page.keyboard.press("Enter");
-  const message = page.getByText("Footprint estimates are unavailable.", { exact: false });
+  const message = page.getByText("Unavailable", { exact: true }).first();
   await message.waitFor();
   for (const [theme, color] of [
     ["light", "rgb(255, 255, 255)"],
@@ -107,6 +107,9 @@ it("moves one widget between the composer and bottom-left fallback and follows t
   });
   const inline = page.locator('form + ecotrace-widget[data-placement="inline"]');
   await inline.waitFor();
+  const composerBox = (await page.locator("form").boundingBox())!;
+  const indicatorBox = (await inline.locator(".indicator").boundingBox())!;
+  expect(indicatorBox.y - composerBox.y - composerBox.height).toBeGreaterThanOrEqual(14);
   await inline.locator(".indicator").click();
   const panel = inline.locator(".panel");
   await panel.waitFor();
@@ -138,13 +141,32 @@ it("moves one widget between the composer and bottom-left fallback and follows t
   });
   await inline.waitFor();
   await panel.waitFor();
-  await panel.getByText("About these estimates").click();
+  const about = panel.getByRole("button", { name: "About estimates" });
+  const settings = panel.getByRole("button", { name: "Settings", exact: true });
+  const back = panel.getByRole("button", { name: "Back to overview" });
+  expect(await panel.getByRole("button", { name: "Pause observation" }).count()).toBe(0);
+  expect(await panel.getByText("Carbon emissions").count()).toBe(0);
+  await panel.getByRole("checkbox").check();
+  await about.focus();
+  await page.keyboard.press("Enter");
+  expect(await back.evaluate((el) => el.matches(":focus"))).toBe(true);
   await panel.getByRole("link", { name: /Sam Altman/ }).waitFor();
+  expect(await panel.getByRole("checkbox").count()).toBe(0);
+  await back.click();
+  expect(await about.evaluate((el) => el.matches(":focus"))).toBe(true);
+  await settings.click();
   await panel.getByRole("button", { name: "Pause observation" }).click();
+  await back.click();
+  expect(await settings.evaluate((el) => el.matches(":focus"))).toBe(true);
   expect(await panel.getByRole("status").innerText()).toBe("Tracking paused");
+  expect(await panel.getByRole("checkbox").isChecked()).toBe(true);
+  await settings.click();
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });
   expect(await inline.locator(".indicator").evaluate((el) => el.matches(":focus"))).toBe(true);
+  await page.keyboard.press("Enter");
+  await panel.getByRole("checkbox").waitFor();
+  expect(await settings.isVisible()).toBe(true);
   await page.locator("form").evaluate((el) => el.remove());
   await floating.waitFor();
   expect(await page.locator("ecotrace-widget").count()).toBe(1);
