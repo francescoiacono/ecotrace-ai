@@ -10,6 +10,9 @@ import {
   editorText,
   estimateVisibleTokens,
   generating,
+  unsupportedMessage,
+  interveningTool,
+  unsupportedAtSend,
   messageId,
   messages,
   messageSelector,
@@ -107,6 +110,7 @@ export function observeChatGPT(
     const users = list.filter(
       (el) =>
         role(el) === "user" &&
+        !!messageId(el) &&
         (a.userId
           ? messageId(el) === a.userId
           : !a.before.has(messageId(el)) || messageId(el) === a.editId),
@@ -184,8 +188,13 @@ export function observeChatGPT(
     a.path = location.pathname;
     a.record.conversationId = id;
     const next = list[list.indexOf(user) + 1];
+    if (
+      a.record.modality !== "unsupported" &&
+      (unsupportedMessage(user) || interveningTool(user, next))
+    )
+      a.record.modality = "unsupported";
     const reply =
-      next && role(next) === "assistant" && !a.before.has(messageId(next))
+      next && role(next) === "assistant" && !!messageId(next) && !a.before.has(messageId(next))
         ? next
         : undefined;
     if (a.responseId && reply && messageId(reply) !== a.responseId)
@@ -212,11 +221,7 @@ export function observeChatGPT(
     if (!a.published) publish(a);
     if (!reply) return;
     a.responseId = messageId(reply);
-    const unsupported = [user, reply].some((el) =>
-      el.querySelector(
-        'img, audio, video, canvas, [data-testid*="attachment"], [data-testid*="tool-call"]',
-      ),
-    );
+    const unsupported = a.record.modality === "unsupported" || unsupportedMessage(reply);
     const output = messageText(reply);
     const tokens = estimateVisibleTokens(output);
     const model = reply.dataset.messageModelSlug;
@@ -257,8 +262,7 @@ export function observeChatGPT(
       !pendingConversation(location.pathname)
     )
       return debug?.reject("Unsupported route");
-    if (generating())
-      return debug?.reject("Generation already active");
+    if (generating()) return debug?.reject("Generation already active");
     if (active) {
       if (active.record.action === action && active.draft === input && !active.published)
         return debug?.reject("Duplicate intent");
@@ -271,10 +275,7 @@ export function observeChatGPT(
       path: location.pathname,
       draft: input,
       before: new Set(
-        Array.from(
-          document.querySelectorAll<HTMLElement>(messageSelector),
-          (el) => messageId(el),
-        ),
+        Array.from(document.querySelectorAll<HTMLElement>(messageSelector), (el) => messageId(el)),
       ),
       ...(source && action === "regenerate" ? { userId: messageId(source) } : {}),
       ...(source && action === "edit" ? { editId: messageId(source) } : {}),
@@ -293,7 +294,8 @@ export function observeChatGPT(
         evidence: "generation-control",
         modelLabel,
         modelSource: modelLabel ? "selector" : null,
-        modality: "unknown",
+        modality:
+          source && action === "send" && unsupportedAtSend(source) ? "unsupported" : "unknown",
         visibleInputTokensEstimate: estimateVisibleTokens(input),
         visibleOutputTokensEstimate: null,
         tokenMethod: "visible-chars-v1",
@@ -311,6 +313,9 @@ export function observeChatGPT(
         "data-chatgpt-search-message-ids",
         "data-message-model-slug",
         "data-testid",
+        "data-tool-name",
+        "data-tool-call-id",
+        "data-message-author-role",
         "aria-label",
         "hidden",
         "style",

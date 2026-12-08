@@ -1,19 +1,29 @@
 import { css } from "../../styled-system/css";
 
-import type { Observation } from "../domain/contracts";
+import { conversationTotals, type EstimatedObservation } from "../estimation/estimate";
+import { june2025Baseline } from "../estimation/profile";
 import { Diagnostics } from "./Diagnostics";
 
 import type { AdapterDebug } from "../platforms/chatgpt/debug";
 
 interface WidgetProps {
   debug: AdapterDebug | undefined;
-  records: Observation[];
+  records: EstimatedObservation[];
+  conversationId: string | null;
   paused: boolean;
   togglePause: () => void;
   clear: () => void;
 }
 
-export function Widget({ debug, records, paused, togglePause, clear }: WidgetProps) {
+export function Widget({
+  debug,
+  records,
+  conversationId,
+  paused,
+  togglePause,
+  clear,
+}: WidgetProps) {
+  const totals = conversationTotals(records, conversationId, june2025Baseline);
   function exportMetadata() {
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(records, null, 2)], { type: "application/json" }),
@@ -55,10 +65,37 @@ export function Widget({ debug, records, paused, togglePause, clear }: WidgetPro
         EcoTrace AI
       </summary>
       <p className={css({ margin: "0", paddingInline: "3", paddingBottom: "3" })}>
-        Footprint estimates are unavailable.{" "}
+        {totals.estimated === 0 && "Footprint estimates are unavailable. "}
         {paused ? "Observation is paused." : "Observation is active in this tab."}
       </p>
       <div className={css({ paddingInline: "3", paddingBottom: "3" })}>
+        {conversationId && (
+          <section aria-label="Estimated conversation totals">
+            <strong>Estimated conversation totals</strong>
+            <p>
+              {totals.estimated} estimated · {totals.unestimated} unestimated among retained
+              attempts in this conversation.
+            </p>
+            {totals.electricityWh !== null && totals.waterMl !== null && (
+              <>
+                <p>
+                  Electricity ≈ {totals.electricityWh.toFixed(2)} Wh
+                  <br />
+                  Water ≈ {totals.waterMl.toFixed(2)} mL
+                  <br />
+                  Carbon unavailable
+                </p>
+                <p>
+                  Illustrative June 2025 ChatGPT average per query. Water boundary undisclosed. No
+                  uncertainty interval reported.{" "}
+                  <a href={june2025Baseline.source.url} target="_blank" rel="noreferrer">
+                    Sam Altman, The Gentle Singularity
+                  </a>
+                </p>
+              </>
+            )}
+          </section>
+        )}
         <button type="button" onClick={togglePause}>
           {paused ? "Resume observation" : "Pause observation"}
         </button>

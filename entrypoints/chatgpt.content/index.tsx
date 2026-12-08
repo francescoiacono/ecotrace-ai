@@ -3,7 +3,9 @@ import { defineContentScript } from "wxt/utils/define-content-script";
 import { Widget } from "../../src/ui/Widget";
 import { createDebug } from "../../src/platforms/chatgpt/debug";
 import { observeChatGPT } from "../../src/platforms/chatgpt/observe";
-import type { Observation } from "../../src/domain/contracts";
+import { estimate, type EstimatedObservation } from "../../src/estimation/estimate";
+import { june2025Baseline } from "../../src/estimation/profile";
+import { conversationId } from "../../src/platforms/chatgpt/dom";
 import styles from "./style.css?inline";
 
 export default defineContentScript({
@@ -18,10 +20,10 @@ export default defineContentScript({
     document.body.append(host);
     let root = createRoot(shadow);
     let paused = false;
-    const records = new Map<string, Observation>();
+    const records = new Map<string, EstimatedObservation>();
     const debug = import.meta.env.MODE === "development" ? createDebug(render) : undefined;
     const adapter = observeChatGPT((record) => {
-      records.set(record.attemptId, record);
+      records.set(record.attemptId, { ...record, impact: estimate(record, june2025Baseline) });
       const oldest = records.keys().next().value;
       if (records.size > 20 && oldest) records.delete(oldest);
       render();
@@ -29,6 +31,7 @@ export default defineContentScript({
     function render() {
       root.render(
         <Widget
+          conversationId={conversationId(location.pathname)}
           debug={debug}
           records={[...records.values()]}
           paused={paused}

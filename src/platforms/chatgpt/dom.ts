@@ -6,7 +6,8 @@ export const composerSelector = [
 ].join(", ");
 export const sendSelector = 'button[data-testid="send-button"], button[aria-label="Send prompt" i]';
 export const formSendSelector = 'button[type="submit"][aria-label="Send message" i]';
-export const copySelector = 'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"]';
+export const copySelector =
+  'button[data-testid="copy-turn-action-button"], button[aria-label="Copy"]';
 export const textSelector = ".markdown, .whitespace-pre-wrap, [data-dil-response]";
 // The late-2026 transcript has no author-role attributes: prompts and responses carry their own IDs.
 export const userSelector =
@@ -91,4 +92,60 @@ export function selectedModel() {
   )
     ? label
     : null;
+}
+
+// Inspect structural evidence only. Do not infer tools from words in the prompt or reply.
+const toolMarker = [
+  '[data-message-author-role="tool"]',
+  "[data-tool-name]",
+  "[data-tool-call-id]",
+  '[data-testid*="attachment" i]',
+  '[data-testid*="tool-call" i]',
+  '[data-testid*="web-search" i]',
+  '[data-testid*="deep-research" i]',
+  '[data-testid*="image-generation" i]',
+  '[data-testid*="code-interpreter" i]',
+  '[data-testid*="agent-mode" i]',
+].join(",");
+const media = "img, picture, audio, video, canvas, iframe, object, embed";
+
+export function unsupportedMessage(message: HTMLElement) {
+  const turn = message.closest(turnSelector) ?? message;
+  return (
+    !!message.querySelector(media) || turn.matches(toolMarker) || !!turn.querySelector(toolMarker)
+  );
+}
+
+// Some transcripts render tool results as separate nodes between the prompt and answer.
+export function interveningTool(user: HTMLElement, next: HTMLElement | undefined) {
+  const root = user.closest('main, [role="main"]') ?? document.body;
+  return [...root.querySelectorAll(toolMarker)].some(
+    (el) =>
+      !!(user.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !el.closest("form, nav, aside") &&
+      (!next || !!(next.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING)),
+  );
+}
+
+export function unsupportedAtSend(editor: HTMLElement) {
+  const form = editor.closest("form");
+  if (editor.querySelector(media)) return true;
+  if (!form) return false;
+  return (
+    !!form.querySelector('[data-testid*="attachment" i], [data-testid*="file-preview" i]') ||
+    [...form.querySelectorAll<HTMLInputElement>('input[type="file"]')].some(
+      (input) => !!input.files?.length,
+    ) ||
+    [
+      ...form.querySelectorAll(
+        '[aria-pressed="true"],[aria-checked="true"],[data-state="on"],[aria-label$=", click to remove" i]',
+      ),
+    ].some(
+      (el) =>
+        el.matches(toolMarker) ||
+        /^(web search|search the web|deep research|agent mode|create image|voice mode)(?:,|$)/i.test(
+          el.getAttribute("aria-label") ?? "",
+        ),
+    )
+  );
 }
