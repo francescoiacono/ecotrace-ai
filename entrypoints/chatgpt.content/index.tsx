@@ -27,6 +27,8 @@ export default defineContentScript({
     const root = createRoot(shadow);
     let paused = false;
     const records = new Map<string, EstimatedObservation>();
+    // Counts only: request actions per conversation that never correlated with a new request.
+    const untracked = new Map<string, number>();
     const debug = import.meta.env.MODE === "development" ? createDebug(render) : undefined;
     const adapter = observeChatGPT((record, reply) => {
       const impact = estimate(record, june2025Baseline);
@@ -50,7 +52,11 @@ export default defineContentScript({
         integration.forget(oldest);
       }
       render();
-    }, debug);
+    }, debug, (id) => {
+      if (!id) return;
+      untracked.set(id, (untracked.get(id) ?? 0) + 1);
+      render();
+    });
     function render() {
       root.render(
         <Widget
@@ -68,6 +74,7 @@ export default defineContentScript({
           }
           conversationId={conversationId(location.pathname)}
           records={[...records.values()]}
+          untrackedActions={untracked.get(conversationId(location.pathname) ?? "") ?? 0}
           paused={paused}
           togglePause={() => {
             paused = !paused;
@@ -77,6 +84,7 @@ export default defineContentScript({
           clear={() => {
             adapter.setPaused(true);
             records.clear();
+            untracked.clear();
             integration.reset();
             adapter.setPaused(paused);
             render();

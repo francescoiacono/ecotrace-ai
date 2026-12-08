@@ -645,3 +645,148 @@ it("labels only the observed eligible response and drops its badge on DOM identi
   await badge.waitFor({ state: "detached" });
   expect(await page.locator("ecotrace-response").count()).toBe(0);
 });
+
+// Synthetic copy of the late-2026 layout: each prompt shares one turn container with its reply.
+function combinedTurn(key: string, user: string, prompt: string, reply: string, menu: string) {
+  return `<div data-turn-key="${key}"><div data-talvt-turn-state="complete"><div data-accepted-prompt-id="${user}"><div class="whitespace-pre-wrap">${prompt}</div></div><div data-chatgpt-assistant-response data-chatgpt-search-message-ids="${reply}"><div data-dil-response><p>${prompt} reply</p></div></div><button aria-label="Copy">Copy</button><button aria-label="More actions" aria-controls="${menu}">More</button></div></div>`;
+}
+const liveStop = '<button aria-label="Stop" id="live-stop">Stop</button>';
+async function finishCombinedTurn(key: string) {
+  await page.locator("#live-stop").evaluate((el) => el.remove());
+  await page
+    .locator(`[data-turn-key="${key}"] [data-talvt-turn-state]`)
+    .evaluate((el) => el.setAttribute("data-talvt-turn-state", "complete"));
+}
+
+it("correlates a menu retry with the prompt in the same combined turn, not the previous one", async () => {
+  await page.goto("https://chatgpt.com/c/combined");
+  await openSettings();
+  await append(
+    combinedTurn("t1", "u1", "First prompt", "a1", "menu-1") +
+      combinedTurn("t2", "u2", "Second prompt", "a2", "menu-2"),
+  );
+  // The host renders the actions menu in a portal outside the transcript.
+  await page.evaluate(() =>
+    document.body.insertAdjacentHTML(
+      "afterbegin",
+      '<div role="menu" id="menu-2"><div role="menuitem">Retry</div></div>',
+    ),
+  );
+  await page.getByRole("menuitem", { name: "Retry" }).click();
+  await page.evaluate((stop) => {
+    document.querySelector('[role="menu"]')!.remove();
+    const turn = document.querySelector('[data-turn-key="t2"] [data-talvt-turn-state]')!;
+    turn.setAttribute("data-talvt-turn-state", "in_progress");
+    document.querySelector('[data-chatgpt-search-message-ids="a2"]')!.remove();
+    document.querySelector("main")!.insertAdjacentHTML("beforeend", stop);
+  }, liveStop);
+  await page
+    .locator('[data-accepted-prompt-id="u2"]')
+    .evaluate((el) =>
+      el.insertAdjacentHTML(
+        "afterend",
+        '<div data-chatgpt-assistant-response data-chatgpt-search-message-ids="a3"><div data-dil-response><p>Regenerated</p></div></div>',
+      ),
+    );
+  await status("regenerate · streaming").waitFor({ state: "attached" });
+  await finishCombinedTurn("t2");
+  await status("regenerate · complete").waitFor({ state: "attached" });
+  const data = await records();
+  expect(data).toHaveLength(1);
+  expect(data[0]).toMatchObject({
+    action: "regenerate",
+    status: "complete",
+    visibleInputTokensEstimate: 4,
+    impact: { exclusion: null, electricity: { value: 0.34 } },
+  });
+});
+
+it("classifies an inline edit submitted from a transcript form as an edit, not a composer send", async () => {
+  await page.goto("https://chatgpt.com/c/combined");
+  await openSettings();
+  await append(combinedTurn("t1", "u1", "First prompt", "a1", "menu-1"));
+  // The inline editor is a labelled ProseMirror textbox in a form inside main, like the composer.
+  await page
+    .locator('[data-accepted-prompt-id="u1"]')
+    .evaluate((el) =>
+      el.insertAdjacentHTML(
+        "beforeend",
+        '<form onsubmit="return false"><div class="ProseMirror" contenteditable="true" role="textbox" aria-label="Edit message">Edited prompt</div><button type="button">Cancel</button><button>Send</button></form>',
+      ),
+    );
+  // Enter in the inline editor inserts a line break on the host and is not a composer send.
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Edit message" }).press("Enter");
+  expect(await debugField("Adapter state").innerText()).toBe("Idle");
+  expect(await debugField("Last trusted candidate").innerText()).toBe("None");
+  // Collapse the expanded diagnostics so the top-layer panel leaves the transcript clickable.
+  await page.getByText("Adapter debugging", { exact: true }).click();
+  await page.locator("main").getByRole("button", { name: "Send", exact: true }).click();
+  await page.evaluate((stop) => {
+    document.querySelector('[data-turn-key="t1"]')!.remove();
+    document.querySelector("main")!.insertAdjacentHTML("beforeend", stop);
+  }, liveStop);
+  await append(
+    combinedTurn("t2", "u2", "Edited prompt", "a2", "menu-2").replace(
+      'data-talvt-turn-state="complete"',
+      'data-talvt-turn-state="in_progress"',
+    ),
+  );
+  await status("edit · streaming").waitFor({ state: "attached" });
+  await finishCombinedTurn("t2");
+  await status("edit · complete").waitFor({ state: "attached" });
+  const data = await records();
+  expect(data).toHaveLength(1);
+  expect(data[0]).toMatchObject({ action: "edit", status: "complete", impact: { exclusion: null } });
+});
+
+it("breaks coverage down by exclusion reason and separates unmatched request actions", async () => {
+  await page.goto("https://chatgpt.com/c/coverage");
+  await openSettings();
+  const completed = (label: string) => page.getByText(label, { exact: true });
+  await send("Text prompt");
+  await append(turn("user", "u1", "Text prompt") + turn("assistant", "a1", "Text", copy) + stop);
+  await expect.poll(() => completed("send · streaming").count()).toBe(1);
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await expect.poll(() => completed("send · complete").count()).toBe(1);
+  await send("Media prompt");
+  await append(
+    turn("user", "u2", "Media prompt") + turn("assistant", "a2", "Text<canvas></canvas>", copy) + stop,
+  );
+  await expect.poll(() => completed("send · streaming").count()).toBe(1);
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  await expect.poll(() => completed("send · complete").count()).toBe(2);
+  await send("Stopped prompt");
+  await append(turn("user", "u3", "Stopped prompt") + turn("assistant", "a3", "Part") + stop);
+  await expect.poll(() => completed("send · streaming").count()).toBe(1);
+  await page.getByText("Stop", { exact: true }).click();
+  await status("send · stopped").waitFor();
+  await page.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
+  // A trusted send that never produces a new prompt turn expires without a record.
+  await send("Lost prompt");
+  const session = await context.newCDPSession(page);
+  await session.send("Emulation.setVirtualTimePolicy", { policy: "advance", budget: 125000 });
+  await backToOverview();
+  const toggle = page.getByRole("button", { name: /Estimation coverage/ });
+  expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(await toggle.innerText()).toMatch(/1 of 3 requests/);
+  expect(await page.locator("#coverage-breakdown").count()).toBe(0);
+  await toggle.click();
+  expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+  const observation = page.getByRole("region", { name: "Observation coverage" });
+  await expect.poll(() => observation.innerText()).toMatch(/Request actions not matched\s+1/);
+  expect(await observation.innerText()).toMatch(/Requests tracked in this tab\s+3/);
+  const estimation = await page.getByRole("region", { name: "Estimation breakdown" }).innerText();
+  expect(estimation).toMatch(/Estimated\s+1/);
+  expect(estimation).toMatch(/Interrupted response\s+1/);
+  expect(estimation).toMatch(/Unsupported modality \(tools or media\)\s+1/);
+  expect(estimation).not.toMatch(/Unconfirmed completion|Insufficient evidence|In progress/);
+  await toggle.press("Enter");
+  expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+  // Counts belong to their conversation and leave with Clear.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Clear observations" }).click();
+  await backToOverview();
+  await toggle.click();
+  expect(await observation.innerText()).not.toContain("not matched");
+});

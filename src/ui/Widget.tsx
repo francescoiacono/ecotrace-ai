@@ -16,7 +16,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { css } from "../../styled-system/css";
-import { conversationTotals, type EstimatedObservation } from "../estimation/estimate";
+import {
+  conversationTotals,
+  type CoverageGap,
+  type EstimatedObservation,
+} from "../estimation/estimate";
 import { june2025Baseline } from "../estimation/profile";
 
 type View = "overview" | "settings" | "about";
@@ -24,6 +28,7 @@ type View = "overview" | "settings" | "about";
 interface WidgetProps {
   diagnostics: ReactNode;
   records: EstimatedObservation[];
+  untrackedActions: number;
   conversationId: string | null;
   paused: boolean;
   responseIndicators: boolean;
@@ -80,6 +85,96 @@ function Metric({
   );
 }
 
+// Display order and labels for the first eligibility check each unestimated request failed.
+const gapLabels: Record<CoverageGap, string> = {
+  "in-progress": "In progress",
+  interrupted: "Interrupted response",
+  "unconfirmed-completion": "Unconfirmed completion",
+  "insufficient-evidence": "Insufficient evidence",
+  "unconfirmed-modality": "Text output unconfirmed",
+  "unsupported-modality": "Unsupported modality (tools or media)",
+  "unsupported-provider": "Unsupported provider",
+  "incompatible-method": "Different method version",
+};
+
+function plural(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function Coverage({
+  totals,
+  untrackedActions,
+}: {
+  totals: ReturnType<typeof conversationTotals>;
+  untrackedActions: number;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const count = totals.estimated + totals.unestimated;
+  const gaps = (Object.keys(gapLabels) as CoverageGap[]).filter((gap) => totals.excluded[gap]);
+  return (
+    <div>
+      <button
+        type="button"
+        className="coverage"
+        aria-expanded={expanded}
+        aria-controls="coverage-breakdown"
+        onClick={() => setExpanded(!expanded)}
+      >
+        <strong>Estimation coverage</strong>
+        <span className={row}>
+          {totals.estimated} of {plural(count, "request")}
+          <ChevronDown size={13} aria-hidden />
+        </span>
+      </button>
+      <progress
+        aria-label="Estimation coverage"
+        aria-valuetext={`${totals.estimated} of ${count} requests estimated`}
+        max={count || 1}
+        value={totals.estimated}
+      />
+      {expanded && (
+        <div id="coverage-breakdown" className="breakdown">
+          <section aria-label="Observation coverage">
+            <h3>Observation</h3>
+            <dl>
+              <div>
+                <dt>Requests tracked in this tab</dt>
+                <dd>{count}</dd>
+              </div>
+              {untrackedActions > 0 && (
+                <div>
+                  <dt>Request actions not matched</dt>
+                  <dd>{untrackedActions}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+          <section aria-label="Estimation breakdown">
+            <h3>Estimation</h3>
+            <dl>
+              <div>
+                <dt>Estimated</dt>
+                <dd>{totals.estimated}</dd>
+              </div>
+              {gaps.map((gap) => (
+                <div key={gap}>
+                  <dt>{gapLabels[gap]}</dt>
+                  <dd>{totals.excluded[gap]}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          <p className={muted}>
+            Unestimated requests are excluded from totals, not counted as zero.
+            {untrackedActions > 0 &&
+              " Unmatched actions could not be tied to a new request and are not tracked."}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function exportMetadata(records: EstimatedObservation[]) {
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(records, null, 2)], { type: "application/json" }),
@@ -94,6 +189,7 @@ function exportMetadata(records: EstimatedObservation[]) {
 export function Widget({
   diagnostics,
   records,
+  untrackedActions,
   conversationId,
   paused,
   togglePause,
@@ -102,7 +198,6 @@ export function Widget({
   toggleIndicators,
 }: WidgetProps) {
   const totals = conversationTotals(records, conversationId, june2025Baseline);
-  const count = totals.estimated + totals.unestimated;
   const active = records.some(
     (record) => record.conversationId === conversationId && record.endedAtMs === null,
   );
@@ -225,20 +320,7 @@ export function Widget({
               <Metric icon={Zap} label="Electricity" value={totals.electricityWh} unit="Wh" />
               <Metric icon={Droplets} label="Water" value={totals.waterMl} unit="mL" />
             </div>
-            <div>
-              <div className={spread}>
-                <strong>Estimation coverage</strong>
-                <span>
-                  {totals.estimated} of {count} {count === 1 ? "request" : "requests"}
-                </span>
-              </div>
-              <progress
-                aria-label="Estimation coverage"
-                aria-valuetext={`${totals.estimated} of ${count} requests estimated`}
-                max={count || 1}
-                value={totals.estimated}
-              />
-            </div>
+            <Coverage totals={totals} untrackedActions={untrackedActions} />
             <footer className={spread + " separated"}>
               <output className={row}>
                 <i className={paused ? "dot paused" : "dot"} />

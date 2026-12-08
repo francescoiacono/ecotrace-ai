@@ -43,10 +43,15 @@ interface Attempt {
   visibleSend?: ReturnType<typeof watchVisibleSend>;
 }
 
+// Ends that say nothing about whether the host accepted the request.
+const quietEnds = new Set<Reason>(["Observation paused", "Adapter disposed", "Page closed"]);
+
 // DOM signals vary by ChatGPT release. Missing evidence leaves the attempt incomplete.
 export function observeChatGPT(
   onObservation: (record: Observation, completedReply?: HTMLElement) => void,
   instrumentation?: AdapterDebug,
+  // A recognized request action that never correlated with a new request. No content is passed.
+  onUntracked?: (conversationId: string | null) => void,
 ) {
   const debug = import.meta.env.MODE === "development" ? instrumentation : undefined;
   const listeners = new AbortController();
@@ -94,7 +99,10 @@ export function observeChatGPT(
             : "Incomplete",
       reason,
     );
-    if (!a.published) return;
+    if (!a.published) {
+      if (!quietEnds.has(reason)) onUntracked?.(conversationId(a.path));
+      return;
+    }
     a.record.status = status;
     a.record.endedAtMs = Date.now();
     a.record.durationMs =
@@ -346,6 +354,11 @@ export function observeChatGPT(
     if (paused || !event.isTrusted || !(event.target instanceof Element)) return;
     const target = event.target;
     if (target.closest("ecotrace-widget")) return;
+    if (
+      event instanceof KeyboardEvent &&
+      (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || event.repeat)
+    )
+      return;
     const button = target.closest<HTMLElement>('button,[role="menuitem"]');
     if (event.type === "click" && button && !button.closest(messageSelector)) {
       if (button.matches(stopSelector)) {
@@ -365,28 +378,36 @@ export function observeChatGPT(
           [...document.querySelectorAll("[aria-controls]")].find(
             (el) => el.getAttribute("aria-controls") === menu.id,
           );
-        const origin = turn || (trigger && trigger.closest(turnSelector));
-        const previous = origin && userBefore(origin);
+        const control = turn ? button : trigger && trigger.closest(turnSelector) ? trigger : null;
+        const previous = control && userBefore(control);
         if (previous) start("regenerate", messageText(previous), previous);
         else debug?.reject("No matching user turn for retry");
         return;
       }
     }
-    if (event.type === "click" && button && button.closest(turnSelector)) {
-      const turn = button.closest(turnSelector)!;
-      const editor = turn.querySelector<HTMLElement>('textarea,[contenteditable="true"]');
-      const user = turn.querySelector<HTMLElement>(userSelector);
-      if (visible(editor) && /^(send|save(?: & submit)?)$/i.test(button.innerText.trim())) {
-        start("edit", editorText(editor), user ?? undefined);
-        return;
-      }
+    // An inline edit box can match the composer selector. Never read transcript input as a send.
+    // Enter in the live edit box (inspected 2026-12-08) inserts a line break, so only a click submits.
+    const turn = target.closest(turnSelector);
+    if (turn) {
+      const editor = [
+        ...turn.querySelectorAll<HTMLElement>('textarea,[contenteditable="true"]'),
+      ].find(visible);
+      if (
+        editor &&
+        event.type === "click" &&
+        button &&
+        /^(send|save(?: & submit)?)$/i.test(button.innerText.trim())
+      )
+        start(
+          "edit",
+          editorText(editor),
+          editor.closest<HTMLElement>(userSelector) ??
+            turn.querySelector<HTMLElement>(userSelector) ??
+            undefined,
+        );
+      return;
     }
     const kind = event.type === "keydown" ? "Enter" : event.type === "submit" ? "Submit" : "Click";
-    if (
-      event instanceof KeyboardEvent &&
-      (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || event.repeat)
-    )
-      return;
     // Observe only Enter in editors and button activations. Never collect typed keys.
     if (
       kind === "Enter" &&

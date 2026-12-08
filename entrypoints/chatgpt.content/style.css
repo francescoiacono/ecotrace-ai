@@ -140,6 +140,47 @@ progress::-webkit-progress-value {
   background: var(--colors-brand);
   border-radius: 8px;
 }
+.panel .coverage {
+  justify-content: space-between;
+  width: calc(100% + 12px);
+  margin: -6px -6px 0;
+  text-align: start;
+}
+.coverage[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.breakdown {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--colors-card);
+}
+.breakdown h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--colors-muted);
+}
+.breakdown dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.breakdown dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.breakdown dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.breakdown p {
+  margin: 0;
+  font-size: 12px;
+}
 .controls {
   display: flex;
   align-items: center;
@@ -153,7 +194,8 @@ details[open] > summary > svg:last-child {
   transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  summary > svg:last-child {
+  summary > svg:last-child,
+  .coverage svg {
     transition: transform 140ms ease-out;
   }
 }
