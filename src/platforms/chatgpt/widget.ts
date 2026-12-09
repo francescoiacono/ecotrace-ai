@@ -1,4 +1,5 @@
 import {
+  assistantSelector,
   composerSelector,
   conversationId,
   messageId,
@@ -35,12 +36,22 @@ function theme(form: HTMLElement | null) {
   return getComputedStyle(form ?? document.documentElement).colorScheme;
 }
 
-// Badges bind to the observed DOM instance. Rehydrating an identical message ID is insufficient.
+interface Restorable {
+  key: string;
+  responseId: string;
+  conversation: string;
+  label: string;
+}
+
+// Badges bind to a DOM instance. A live completion binds the element it was observed on. A saved
+// estimate binds after reload only to the one rendered response carrying its exact host ID in the
+// same conversation; an absent or repeated ID leaves it unlabelled.
 export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
   const responses = new Map<
     string,
     { reply: WeakRef<HTMLElement>; id: string; conversation: string; badge: HTMLElement }
   >();
+  const restorable = new Map<string, Restorable>();
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let enabled = false;
   let frame = 0;
@@ -85,6 +96,7 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
       scheme === "dark" || scheme === "light" ? scheme : systemTheme.matches ? "dark" : "light";
     host.style.colorScheme = host.dataset.theme;
     position();
+    if (enabled) restore();
     for (const { reply, id, conversation, badge } of responses.values()) {
       const element = reply.deref();
       const control =
@@ -99,6 +111,32 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
   }
   function schedule() {
     if (!frame) frame = requestAnimationFrame(sync);
+  }
+  function restore() {
+    const waiting = [...restorable.values()].filter(
+      (entry) =>
+        !responses.has(entry.key) && entry.conversation === conversationId(location.pathname),
+    );
+    if (!waiting.length) return;
+    const rendered = new Map<string, HTMLElement[]>();
+    for (const element of document.querySelectorAll<HTMLElement>(assistantSelector)) {
+      const id = messageId(element);
+      rendered.set(id, [...(rendered.get(id) ?? []), element]);
+    }
+    for (const entry of waiting) {
+      const [element, ...others] = rendered.get(entry.responseId) ?? [];
+      if (element && !others.length && visible(element))
+        attach(entry.key, element, entry.conversation, entry.label);
+    }
+  }
+  function attach(key: string, reply: HTMLElement, conversation: string, label: string) {
+    const badge = document.createElement("ecotrace-response");
+    const shadow = badge.attachShadow({ mode: "open" });
+    const text = document.createElement("small");
+    text.textContent = label;
+    text.style.cssText = "font:500 11px/1.5 system-ui;color:inherit;padding-inline:6px";
+    shadow.append(text);
+    responses.set(key, { reply: new WeakRef(reply), id: messageId(reply), conversation, badge });
   }
   const observer = new MutationObserver((changes) => {
     if (changes.some((change) => change.target !== host)) schedule();
@@ -136,20 +174,25 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
   function forget(key: string) {
     responses.get(key)?.badge.remove();
     responses.delete(key);
+    restorable.delete(key);
   }
   return {
     schedule,
     forget,
     bind(key: string, reply: HTMLElement, conversation: string, label: string) {
       forget(key);
-      const badge = document.createElement("ecotrace-response");
-      const shadow = badge.attachShadow({ mode: "open" });
-      const text = document.createElement("small");
-      text.textContent = label;
-      text.style.cssText = "font:500 11px/1.5 system-ui;color:inherit;padding-inline:6px";
-      shadow.append(text);
-      responses.set(key, { reply: new WeakRef(reply), id: messageId(reply), conversation, badge });
+      attach(key, reply, conversation, label);
       schedule();
+    },
+    // Saved estimates that may be labelled once their response renders.
+    restore(entries: Restorable[]) {
+      let added = false;
+      for (const entry of entries)
+        if (!restorable.has(entry.key)) {
+          restorable.set(entry.key, entry);
+          added = true;
+        }
+      if (added) schedule();
     },
     enable(value: boolean) {
       enabled = value;
@@ -157,6 +200,7 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
     },
     reset() {
       for (const key of responses.keys()) forget(key);
+      restorable.clear();
     },
     dispose() {
       observer.disconnect();

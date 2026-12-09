@@ -31,8 +31,37 @@ beforeEach(async () => {
   await openSettings();
 });
 afterEach(async () => {
+  await resetStore();
   await page.close();
 });
+
+async function worker() {
+  return context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+}
+// Empties the extension's database between tests without any test-only extension code.
+async function resetStore() {
+  await (
+    await worker()
+  ).evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("ecotrace");
+        // Never create the database here: the extension owns its schema.
+        open.onupgradeneeded = () => open.transaction!.abort();
+        open.onerror = () => resolve();
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction([...db.objectStoreNames], "readwrite");
+          for (const name of db.objectStoreNames) tx.objectStore(name).clear();
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+}
 
 function turn(role: string, id: string, text: string, controls = "") {
   return `<article data-turn="${role}"><div data-message-id="${id}" data-message-author-role="${role}"><div class="markdown">${text}</div></div>${controls}</article>`;
@@ -51,6 +80,10 @@ async function send(text: string) {
 }
 async function openSettings() {
   await page.locator("ecotrace-widget .indicator").click();
+  // Observation starts once the saved pause state has loaded.
+  await expect
+    .poll(() => page.locator("ecotrace-widget output").innerText())
+    .not.toBe("Loading saved data");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
 }
 async function backToOverview() {
@@ -434,7 +467,7 @@ it("shows historical estimates for this conversation and preserves estimate meta
   expect(await totals.innerText()).toContain("0.32 mL");
   await page.getByRole("button", { name: "About estimates" }).click();
   const about = page.getByRole("region", { name: "About estimates" });
-  expect(await about.innerText()).toContain("latest 20 observed attempts across this tab");
+  expect(await about.innerText()).toContain("extension storage until you clear them");
   expect(await about.innerText()).toMatch(/Carbon emissions\s+Unavailable/);
   await backToOverview();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -836,7 +869,7 @@ it("keeps unmatched actions without a conversation ID apart, and lets Clear remo
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   expect(await page.getByRole("button", { name: "Export metadata" }).count()).toBe(0);
   await page.getByRole("button", { name: "Clear observations" }).click();
-  expect(await page.getByRole("button", { name: "Clear observations" }).count()).toBe(0);
+  await expect.poll(() => page.getByRole("button", { name: "Clear observations" }).count()).toBe(0);
   const cleared = await breakdown();
   expect(await cleared.innerText()).not.toContain("not matched");
 });

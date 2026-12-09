@@ -28,6 +28,10 @@ type View = "overview" | "settings" | "about";
 interface WidgetProps {
   diagnostics: ReactNode;
   records: EstimatedObservation[];
+  // Any saved or pending record in this browser, not only this conversation's.
+  hasRecords: boolean;
+  storage: "loading" | "ready" | "unavailable";
+  exportRecords: () => Promise<EstimatedObservation[]>;
   unmatched: Unmatched;
   conversationId: string | null;
   paused: boolean;
@@ -203,6 +207,9 @@ function exportMetadata(records: EstimatedObservation[]) {
 export function Widget({
   diagnostics,
   records,
+  hasRecords,
+  storage,
+  exportRecords,
   unmatched,
   conversationId,
   paused,
@@ -215,7 +222,16 @@ export function Widget({
   const active = records.some(
     (record) => record.conversationId === conversationId && record.endedAtMs === null,
   );
-  const status = paused ? "Tracking paused" : active ? "Response in progress" : "Tracking locally";
+  const status =
+    storage === "loading"
+      ? "Loading saved data"
+      : paused
+        ? "Tracking paused"
+        : storage === "unavailable"
+          ? "Not saved · storage unavailable"
+          : active
+            ? "Response in progress"
+            : "Tracking locally";
   const details = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -337,7 +353,7 @@ export function Widget({
             <Coverage totals={totals} unmatched={unmatched} />
             <footer className={spread + " separated"}>
               <output className={row}>
-                <i className={paused ? "dot paused" : "dot"} />
+                <i className={paused || storage !== "ready" ? "dot paused" : "dot"} />
                 {status}
               </output>
               <button data-destination="about" onClick={() => navigate("about")}>
@@ -367,7 +383,10 @@ export function Widget({
               </a>{" "}
               · v{june2025Baseline.version}
             </div>
-            <p>Totals cover only the latest 20 observed attempts across this tab.</p>
+            <p>
+              Observations stay in this browser&apos;s extension storage until you clear them.
+              Totals cover requests observed while tracking was on.
+            </p>
           </>
         )}
         {view === "settings" && (
@@ -381,13 +400,13 @@ export function Widget({
                 {paused ? <Play size={14} /> : <Pause size={14} />}{" "}
                 {paused ? "Resume observation" : "Pause observation"}
               </button>
-              {records.length > 0 && (
-                <button onClick={() => exportMetadata(records)}>
+              {hasRecords && (
+                <button onClick={async () => exportMetadata(await exportRecords())}>
                   <Download size={14} />
                   Export metadata
                 </button>
               )}
-              {(records.length > 0 || unmatched.any) && (
+              {(hasRecords || unmatched.any) && (
                 <button onClick={clear}>
                   <Trash2 size={14} />
                   Clear observations

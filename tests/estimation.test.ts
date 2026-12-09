@@ -16,6 +16,7 @@ const observed: Observation = {
   durationMs: 10,
   modelLabel: null,
   modelSource: null,
+  responseId: null,
   tokenMethod: "visible-chars-v1",
   visibleInputTokensEstimate: null,
   visibleOutputTokensEstimate: null,
