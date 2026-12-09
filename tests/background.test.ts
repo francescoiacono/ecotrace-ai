@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import type { Observation } from "../src/domain/contracts";
 import { startStore, type Port } from "../src/background/service";
 import { createSession } from "../src/content/session";
+import { connectStore, type ClientPort } from "../src/messaging/client";
 import { june2025Baseline as profile } from "../src/estimation/profile";
 import type { Request } from "../src/messaging/protocol";
 
@@ -179,6 +180,63 @@ describe("background store", () => {
     expect(
       (await after.call({ type: "upsert", revision: 2, epoch: 0, observation: done })).result,
     ).toBe("saved");
+  });
+
+  it("retries the interrupted-attempt sweep after a storage failure", async () => {
+    // A page saved an open attempt, then the worker restarted while storage was failing.
+    const before = startStore({ indexedDB: factory, profile, graceMs: 5_000 });
+    const a = fakePort(A);
+    before.connect(a);
+    await a.call({ type: "upsert", revision: 1, epoch: 0, observation });
+    const { factory: broken, state } = breakable(factory);
+    startStore({ indexedDB: broken, profile, graceMs: 20 });
+    await tick(700);
+    state.broken = false;
+    await tick(700);
+    const [record] = (await a.call({ type: "export" })).result;
+    expect(record).toMatchObject({ status: "unknown" });
+  });
+});
+
+describe("content store client", () => {
+  function clientPort() {
+    let receive: (message: unknown) => void = () => {};
+    const port = {
+      sent: [] as any[],
+      postMessage: (message: unknown) => port.sent.push(message),
+      disconnect() {},
+      onMessage: { addListener: (listener: typeof receive) => (receive = listener) },
+      onDisconnect: { addListener() {} },
+      reply: (message: unknown) => receive(message),
+    };
+    return port satisfies ClientPort;
+  }
+
+  it("lets a newer preference choice supersede an older one that is still retrying", async () => {
+    const port = clientPort();
+    const client = connectStore({ connect: () => port, onChanged() {}, onStorage() {} });
+    const older = client.request({ type: "preference", name: "paused", value: false });
+    older.catch(() => {});
+    port.reply({ id: 1, ok: false, error: "storage-unavailable" });
+    const newer = client.request({ type: "preference", name: "paused", value: true });
+    await expect(older).rejects.toThrow("superseded");
+    port.reply({ id: 2, ok: true, result: { epoch: 0, paused: true, responseIndicators: false } });
+    await newer;
+    await tick(2_100);
+    // The older value was never resent after the newer one.
+    expect(port.sent.map((m) => m.value)).toEqual([false, true]);
+    client.dispose();
+  });
+
+  it("rejects requests once the extension can no longer be reached", async () => {
+    const client = connectStore({
+      connect: () => {
+        throw new Error("Extension context invalidated.");
+      },
+      onChanged() {},
+      onStorage() {},
+    });
+    await expect(client.request({ type: "export" })).rejects.toThrow("closed");
   });
 });
 

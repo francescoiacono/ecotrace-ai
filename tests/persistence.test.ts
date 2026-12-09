@@ -2,7 +2,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright";
-import { afterAll, beforeAll, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
+
+vi.setConfig({ testTimeout: 60_000 });
+// CI runners are slow, and each poll step drives the widget UI.
+const poll = <T>(check: () => Promise<T>, options: { timeout?: number } = {}) =>
+  expect.poll(check, { timeout: 15_000, ...options });
 
 // One fixed profile, so closing and relaunching Chromium is a real browser restart.
 const profileDir = mkdtempSync(join(tmpdir(), "ecotrace-persistence-"));
@@ -61,9 +66,9 @@ async function open(path: string) {
   const page = await context.newPage();
   await page.goto(`https://chatgpt.com${path}`);
   await page.locator("ecotrace-widget .indicator").click();
-  await expect
-    .poll(() => page.locator("ecotrace-widget output").innerText())
-    .not.toBe("Loading saved data");
+  await poll(() => page.locator("ecotrace-widget output").innerText()).not.toBe(
+    "Loading saved data",
+  );
   return page;
 }
 async function append(page: Page, html: string) {
@@ -102,9 +107,7 @@ async function exported(page: Page) {
 async function status(page: Page, text: string | RegExp, timeout = 5_000) {
   const back = page.getByRole("button", { name: "Back to overview" });
   if (await back.count()) await back.click();
-  await expect
-    .poll(() => page.locator("ecotrace-widget output").innerText(), { timeout })
-    .toMatch(text);
+  await poll(() => page.locator("ecotrace-widget output").innerText(), { timeout }).toMatch(text);
 }
 async function tracked(page: Page) {
   const back = page.getByRole("button", { name: "Back to overview" });
@@ -130,10 +133,18 @@ it("restores totals and verified labels after reload, keeping raw text out of st
       turn("assistant", "a1", "Answer a1", copy),
   );
   await page.locator("ecotrace-widget .indicator").click();
-  await expect.poll(() => tracked(page)).toBe(1);
+  await poll(() => tracked(page)).toBe(1);
   const badge = page.locator('article:has([data-message-id="a1"]) ecotrace-response');
   await badge.waitFor();
   expect(await badge.locator("small").innerText()).toBe("Est. 0.34 Wh · 0.32 mL");
+  // A duplicate ID appearing later makes the match ambiguous until it goes away.
+  await append(
+    page,
+    turn("assistant", "a1", "Duplicate", copy).replace("<article", '<article id="dup"'),
+  );
+  await badge.first().waitFor({ state: "detached" });
+  await page.locator("#dup").evaluate((el) => el.remove());
+  await badge.waitFor();
   // A response whose ID appears twice cannot be verified, so it stays unlabelled.
   await page.reload();
   await append(
@@ -141,7 +152,7 @@ it("restores totals and verified labels after reload, keeping raw text out of st
     turn("assistant", "a1", "Answer a1", copy) + turn("assistant", "a1", "Copy", copy),
   );
   await page.locator("ecotrace-widget .indicator").click();
-  await expect.poll(() => tracked(page)).toBe(1);
+  await poll(() => tracked(page)).toBe(1);
   await page.waitForTimeout(300);
   expect(await page.locator("ecotrace-response").count()).toBe(0);
 
@@ -161,7 +172,7 @@ it("synchronizes records, pause and clear across tabs without resurrecting clear
   const first = await open("/c/shared");
   const second = await open("/c/shared");
   await request(first, "One", "s1");
-  await expect.poll(() => tracked(second)).toBe(1);
+  await poll(() => tracked(second)).toBe(1);
 
   await settings(second);
   await second.getByRole("button", { name: "Pause observation" }).click();
@@ -171,15 +182,13 @@ it("synchronizes records, pause and clear across tabs without resurrecting clear
 
   // An attempt is still streaming in the first tab when the second clears everything.
   await request(first, "Two", "s2", { finish: false });
-  await expect
-    .poll(
-      async () =>
-        (await dump()).observations!.filter((r: any) => r.conversationId === "shared").length,
-    )
-    .toBe(2);
+  await poll(
+    async () =>
+      (await dump()).observations!.filter((r: any) => r.conversationId === "shared").length,
+  ).toBe(2);
   await settings(second);
   await second.getByRole("button", { name: "Clear observations" }).click();
-  await expect.poll(() => tracked(first)).toBe(0);
+  await poll(() => tracked(first)).toBe(0);
   // Its late completion must not bring the cleared record back.
   await first.locator('[data-testid="stop-button"]').evaluate((el) => el.remove());
   await first.waitForTimeout(500);
@@ -194,14 +203,12 @@ it("closes an attempt interrupted by reload as unknown instead of estimating it"
   await request(page, "Will be cut off", "i1", { finish: false });
   await page.reload();
   await page.locator("ecotrace-widget .indicator").click();
-  await expect
-    .poll(
-      async () => (await exported(page)).find((r) => r.conversationId === "interrupted")?.status,
-      {
-        timeout: 15_000,
-      },
-    )
-    .toBe("unknown");
+  await poll(
+    async () => (await exported(page)).find((r) => r.conversationId === "interrupted")?.status,
+    {
+      timeout: 15_000,
+    },
+  ).toBe("unknown");
   const [record] = (await exported(page)).filter((r) => r.conversationId === "interrupted");
   expect(record!.impact.exclusion).toBe("unconfirmed-completion");
   await page.close();
@@ -214,7 +221,7 @@ it("keeps saving after the service worker is stopped", async () => {
   await cdp.send("ServiceWorker.enable");
   await cdp.send("ServiceWorker.stopAllWorkers");
   await request(page, "After", "w2");
-  await expect.poll(() => tracked(page)).toBe(2);
+  await poll(() => tracked(page)).toBe(2);
   const ids = (await dump()).observations!.map((r: any) => r.responseId);
   expect(ids).toEqual(expect.arrayContaining(["w1", "w2"]));
   await page.close();
@@ -249,7 +256,7 @@ it("reports a storage failure, keeps observing in the tab, and saves once storag
       }),
   );
   await status(page, "Tracking locally", 15_000);
-  await expect.poll(async () => (await dump()).observations?.length).toBe(1);
+  await poll(async () => (await dump()).observations?.length).toBe(1);
   await page.close();
 });
 
@@ -260,7 +267,7 @@ it("keeps records and preferences across a browser restart", async () => {
   await context.close();
   await launch();
   const reopened = await open("/c/restart");
-  await expect.poll(() => tracked(reopened)).toBe(1);
+  await poll(() => tracked(reopened)).toBe(1);
   await settings(reopened);
   expect(
     await reopened.getByRole("checkbox", { name: "Show estimates beside responses" }).isChecked(),

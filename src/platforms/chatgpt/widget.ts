@@ -52,6 +52,8 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
     { reply: WeakRef<HTMLElement>; id: string; conversation: string; badge: HTMLElement }
   >();
   const restorable = new Map<string, Restorable>();
+  // Keys whose badge came from a saved estimate. A live binding follows DOM identity instead.
+  const restored = new Set<string>();
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let enabled = false;
   let frame = 0;
@@ -112,21 +114,34 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
   function schedule() {
     if (!frame) frame = requestAnimationFrame(sync);
   }
+  // Rechecked on every sync: a restored label stays only while its ID matches exactly one
+  // rendered response, and returns if a duplicate later goes away.
   function restore() {
-    const waiting = [...restorable.values()].filter(
-      (entry) =>
-        !responses.has(entry.key) && entry.conversation === conversationId(location.pathname),
-    );
-    if (!waiting.length) return;
+    if (!restorable.size) return;
     const rendered = new Map<string, HTMLElement[]>();
     for (const element of document.querySelectorAll<HTMLElement>(assistantSelector)) {
       const id = messageId(element);
       rendered.set(id, [...(rendered.get(id) ?? []), element]);
     }
-    for (const entry of waiting) {
+    for (const entry of restorable.values()) {
+      if (responses.has(entry.key) && !restored.has(entry.key)) continue;
       const [element, ...others] = rendered.get(entry.responseId) ?? [];
-      if (element && !others.length && visible(element))
-        attach(entry.key, element, entry.conversation, entry.label);
+      const unique = element && !others.length ? element : null;
+      const bound = responses.get(entry.key);
+      if (bound && bound.reply.deref() !== unique) {
+        bound.badge.remove();
+        responses.delete(entry.key);
+        restored.delete(entry.key);
+      }
+      if (
+        unique &&
+        !responses.has(entry.key) &&
+        entry.conversation === conversationId(location.pathname) &&
+        visible(unique)
+      ) {
+        attach(entry.key, unique, entry.conversation, entry.label);
+        restored.add(entry.key);
+      }
     }
   }
   function attach(key: string, reply: HTMLElement, conversation: string, label: string) {
@@ -175,6 +190,7 @@ export function mountChatGPTWidget(host: HTMLElement, onRelocated: () => void) {
     responses.get(key)?.badge.remove();
     responses.delete(key);
     restorable.delete(key);
+    restored.delete(key);
   }
   return {
     schedule,

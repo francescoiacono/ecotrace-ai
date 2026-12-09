@@ -85,6 +85,15 @@ export function connectStore({
 
   function request<T extends Request>(message: T) {
     return new Promise<Results[T["type"]]>((resolve, reject) => {
+      if (closed) return reject(new Error("closed"));
+      // A newer choice for a preference supersedes any older one still waiting or retrying.
+      if (message.type === "preference")
+        for (const [id, entry] of pending)
+          if (entry.message.type === "preference" && entry.message.name === message.name) {
+            pending.delete(id);
+            if (failing.delete(id) && !failing.size) onStorage(true);
+            entry.reject(new Error("superseded"));
+          }
       const id = nextId++;
       const entry: Pending = {
         message,

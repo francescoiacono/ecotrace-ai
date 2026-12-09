@@ -58,7 +58,7 @@ Each content-script instance opens a runtime port named with a random session UU
 | `upsert` | `revision`, `epoch`, `observation` | `saved`, `duplicate`, `stale` or `rejected` |
 | `unmatched` | `eventId`, `epoch`, `conversationId` | `saved`, `duplicate` or `stale` |
 | `preference` | `name` (`paused` or `responseIndicators`), `value` | Settings |
-| `clear` | none | Settings with the new epoch |
+| `clear` | `epoch` the page last saw | Settings with the new epoch, or the current settings if that epoch has already passed |
 | `export` | none | All public records, oldest first |
 
 After any saved change the worker sends `{type: "changed", settings}` to every port, including the writer's. Each tab applies the settings and requests a new snapshot. The worker rebuilds every observation from whitelisted fields. Conversation and response IDs must match `[\w-]{1,128}`, model labels `[\w.\- ]{1,64}`, and attempt and event IDs must be UUIDs. Counts and times must be finite and non-negative, and enums must be known values. Any other field or value is rejected, not stored.
@@ -68,13 +68,13 @@ After any saved change the worker sends `{type: "changed", settings}` to every p
 - Requests from all tabs run one at a time in arrival order, so a page's read after its write always sees it.
 - Each upsert runs in one read-write transaction over `observations` and `settings`. An upsert from an older epoch returns `stale`. An attempt is owned by the session that first saved it; another session gets `rejected`. A revision not above the stored one, or any update to an attempt the observer already closed, is a `duplicate`. Repeated observer events, resends after reconnect and duplicate deliveries are therefore harmless.
 - A conversation ID is set once. A record saved on `/` without one gains it when the attempt is promoted, and later route changes never move it.
-- Clear runs in one transaction: it deletes all observations and unmatched rows and increments the epoch. Every tab then cancels its active attempt, drops local entries from the old epoch, removes labels and ignores late events for those attempts. The store rejects anything still in flight with the old epoch, so cleared records cannot return.
+- Clear runs in one transaction: it deletes all observations and unmatched rows and increments the epoch. Every tab then cancels its active attempt, drops local entries from the old epoch, removes labels and ignores late events for those attempts. The store rejects anything still in flight with the old epoch, so cleared records cannot return. A clear names the epoch it saw, so a clear resent after a lost reply, or a second tab clearing at the same moment, deletes nothing saved after the first clear.
 - When a port disconnects, the worker waits a grace period (5 s), then closes any open attempt whose session is not connected and whose last save is older than the grace period. It is closed as `unknown`, ending at its last save, and re-estimated as `unconfirmed-completion` (`closedBy: "store"`). If the page was only cut off and reconnects, its next revision supersedes the closure. The sweep also runs after the worker starts, once a grace period has passed, for pages that went away while it was stopped.
 - A stopped service worker drops every port. The content client reconnects with the same session ID and resends unanswered requests in their original order. The worker reopens the database lazily and retries opening after a failure.
 
 ### Failure and preferences
 
-A content script observes nothing until the saved pause state arrives. If the store does not answer within 5 s, or a snapshot fails, the page continues with the defaults (not paused, labels off), keeps attempts in page memory and shows "Not saved · storage unavailable". It asks for a snapshot again every 5 s. When one succeeds, it saves what it observed meanwhile. A failed write is retried every 2 s until it is saved. Export falls back to this page's records when the store cannot answer. Pause and the label preference are global and apply to every open ChatGPT tab.
+A content script observes nothing until the saved pause state arrives. If the store does not answer within 5 s, or a snapshot fails, the page continues with the defaults (not paused, labels off), keeps attempts in page memory and shows "Not saved · storage unavailable". It asks for a snapshot again every 5 s. When one succeeds, it saves what it observed meanwhile. A failed write is retried every 2 s until it is saved. A newer choice for a preference replaces an older one still waiting, so a retry never restores an earlier value. A failed interrupted-attempt sweep is retried with the same checks. A restored response label is rechecked on every sync and is hidden while its ID matches more than one response. Export falls back to this page's records when the store cannot answer. Pause and the label preference are global and apply to every open ChatGPT tab.
 
 ### Restored labels
 

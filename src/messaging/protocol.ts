@@ -11,7 +11,7 @@ export type Request =
   | { type: "upsert"; revision: number; epoch: number; observation: Observation }
   | { type: "unmatched"; eventId: string; epoch: number; conversationId: string | null }
   | { type: "preference"; name: Preference; value: boolean }
-  | { type: "clear" }
+  | { type: "clear"; epoch: number }
   | { type: "export" };
 
 export interface Results {
@@ -137,8 +137,9 @@ export function parseRequest(value: unknown): ({ id: number } & Request) | null 
         ? { id, type: "preference", name: value.name, value: value.value }
         : null;
     case "clear":
+      return count(value.epoch) ? { id, type: "clear", epoch: value.epoch } : null;
     case "export":
-      return { id, type: value.type };
+      return { id, type: "export" };
     default:
       return null;
   }

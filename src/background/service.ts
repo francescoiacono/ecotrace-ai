@@ -88,8 +88,13 @@ export function startStore({ indexedDB, profile, graceMs = 5_000, now = Date.now
 
   async function closeStale() {
     if (now() - startedAt < graceMs) return scheduleSweep();
-    const closed = await run((db) => closeInterrupted(db, live, now() - graceMs, profile));
-    if (closed) await changed();
+    try {
+      const closed = await run((db) => closeInterrupted(db, live, now() - graceMs, profile));
+      if (closed) await changed();
+    } catch {
+      // Storage is unavailable. Try again later with the same checks.
+      scheduleSweep();
+    }
   }
 
   async function handle(message: Request, session: string): Promise<unknown> {
@@ -112,7 +117,7 @@ export function startStore({ indexedDB, profile, graceMs = 5_000, now = Date.now
         return result;
       }
       case "clear": {
-        const settings = await run(clearAll);
+        const settings = await run((db) => clearAll(db, message.epoch));
         broadcast(settings);
         return settings;
       }

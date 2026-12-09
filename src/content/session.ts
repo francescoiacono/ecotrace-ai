@@ -193,7 +193,8 @@ export function createSession({
     },
     async clear() {
       try {
-        adoptEpoch((await store.request({ type: "clear" })).epoch);
+        if (epoch === null) throw new Error("Store not reached");
+        adoptEpoch((await store.request({ type: "clear", epoch })).epoch);
       } catch {
         for (const id of local.keys()) discarded.add(id);
         local.clear();

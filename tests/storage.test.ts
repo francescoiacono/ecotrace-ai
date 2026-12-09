@@ -231,12 +231,23 @@ describe("unmatched actions, settings and clearing", () => {
     expect((await readSnapshot(db, "chat")).hasRecords).toBe(false);
   });
 
+  it("treats a replayed clear as done and keeps records saved after it", async () => {
+    await upsert(complete, 1);
+    expect((await clearAll(db, 0)).epoch).toBe(1);
+    await upsert(complete, 1, { epoch: 1 });
+    // The same clear arrives again after a lost reply.
+    expect((await clearAll(db, 0)).epoch).toBe(1);
+    expect(await exportRecords(db)).toHaveLength(1);
+    expect((await clearAll(db, 1)).epoch).toBe(2);
+    expect(await exportRecords(db)).toEqual([]);
+  });
+
   it("persists preferences and keeps them across a clear that rejects stale writes", async () => {
     await setPreference(db, "paused", true);
     await setPreference(db, "responseIndicators", true);
     await upsert(complete, 1);
     await addUnmatched(db, { eventId: event(1), epoch: 0, conversationId: "chat" }, 1);
-    expect(await clearAll(db)).toEqual({ epoch: 1, paused: true, responseIndicators: true });
+    expect(await clearAll(db, 0)).toEqual({ epoch: 1, paused: true, responseIndicators: true });
     expect(await exportRecords(db)).toEqual([]);
     expect((await readSnapshot(db, "chat")).unmatched.any).toBe(false);
     // Late events from before the clear cannot resurrect anything.

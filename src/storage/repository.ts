@@ -186,7 +186,9 @@ export function exportRecords(database: IDBDatabase) {
 }
 
 // Deletes every observation and unmatched action in one transaction and starts a new epoch.
-export function clearAll(database: IDBDatabase) {
+// A clear names the epoch it saw. Once that epoch has passed, a replayed or concurrent clear
+// returns the current settings and deletes nothing saved since.
+export function clearAll(database: IDBDatabase, epoch: number) {
   return transaction(
     database,
     ["observations", "unmatched", "settings"],
@@ -194,6 +196,7 @@ export function clearAll(database: IDBDatabase) {
     async (tx) => {
       const settings = tx.objectStore("settings");
       const current = await settingsIn(settings);
+      if (current.epoch !== epoch) return current;
       const next = { ...current, epoch: current.epoch + 1 };
       await request(tx.objectStore("observations").clear());
       await request(tx.objectStore("unmatched").clear());
