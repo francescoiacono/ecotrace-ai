@@ -21,8 +21,19 @@ type Metric<Unit extends string> =
   | { status: "estimated"; value: number; unit: Unit; scope: string }
   | { status: "unavailable"; value: null; unit: Unit; reason: string };
 
+// The first eligibility check an attempt failed. Null when the attempt is estimated.
+export type Exclusion =
+  | "in-progress"
+  | "interrupted"
+  | "unconfirmed-completion"
+  | "insufficient-evidence"
+  | "unsupported-modality"
+  | "unconfirmed-modality"
+  | "unsupported-provider";
+
 export interface ImpactEstimate {
   attemptId: string;
+  exclusion: Exclusion | null;
   profileId: string;
   sourceUrl: string;
   methodologyVersion: string;

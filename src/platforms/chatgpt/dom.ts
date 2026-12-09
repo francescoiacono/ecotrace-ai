@@ -69,12 +69,15 @@ export function estimateVisibleTokens(text: string) {
   return Math.ceil(text.length / 4);
 }
 
-export function userBefore(turn: Element) {
+// Position relative to the activated control, not its turn: the late-2026 layout puts the prompt
+// and its reply in one turn container, so a turn-level comparison skips the prompt being retried.
+export function userBefore(control: Element) {
   return messages()
     .filter(
       (el) =>
         role(el) === "user" &&
-        !!(el.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING),
+        !el.contains(control) &&
+        !!(el.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING),
     )
     .at(-1);
 }

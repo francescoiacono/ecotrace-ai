@@ -109,6 +109,7 @@ describe("conversation coverage", () => {
     expect(conversationTotals([], "c", baseline)).toEqual({
       estimated: 0,
       unestimated: 0,
+      excluded: {},
       electricityWh: null,
       waterMl: null,
       carbonGCo2e: null,
@@ -158,5 +159,56 @@ describe("conversation coverage", () => {
         waterMl: null,
       });
     }
+  });
+  it("reports the first failed eligibility check without changing eligibility", () => {
+    const cases: [Partial<Observation>, string | null][] = [
+      [{}, null],
+      [{ status: "streaming", endedAtMs: null }, "in-progress"],
+      [{ status: "stopped" }, "interrupted"],
+      [{ status: "stopped", modality: "unsupported" }, "interrupted"],
+      [{ status: "unknown" }, "unconfirmed-completion"],
+      [{ status: "submitted", evidence: "visible-submission" }, "unconfirmed-completion"],
+      [{ evidence: "visible-text-growth" }, "insufficient-evidence"],
+      [{ modality: "unsupported" }, "unsupported-modality"],
+      [{ modality: "unknown" }, "unconfirmed-modality"],
+    ];
+    for (const [changes, exclusion] of cases) {
+      const impact = estimate({ ...observed, ...changes }, baseline);
+      expect(impact.exclusion).toBe(exclusion);
+      expect(impact.electricity.status).toBe(exclusion ? "unavailable" : "estimated");
+      expect(impact.water.value === null).toBe(!!exclusion);
+    }
+  });
+  it("groups unestimated attempts by exclusion and flags incompatible methods", () => {
+    const record = entry({ attemptId: "old" });
+    const total = conversationTotals(
+      [
+        entry(),
+        entry({ attemptId: "b", modality: "unsupported" }),
+        entry({ attemptId: "c", modality: "unsupported" }),
+        entry({ attemptId: "d", status: "stopped" }),
+        entry({ attemptId: "e", status: "unknown" }),
+        entry({ attemptId: "f", status: "streaming", endedAtMs: null }),
+        { ...record, impact: { ...record.impact, methodologyVersion: "0.9.0" } },
+        entry({ attemptId: "elsewhere", conversationId: "z", status: "stopped" }),
+      ],
+      "c",
+      baseline,
+    );
+    expect(total).toMatchObject({ estimated: 1, unestimated: 6 });
+    expect(total.excluded).toEqual({
+      "unsupported-modality": 2,
+      interrupted: 1,
+      "unconfirmed-completion": 1,
+      "in-progress": 1,
+      "incompatible-method": 1,
+    });
+    // A lifecycle upsert moves the attempt between groups instead of counting it twice.
+    const upserted = conversationTotals(
+      [entry({ status: "streaming", endedAtMs: null }), entry({ status: "stopped" })],
+      "c",
+      baseline,
+    );
+    expect(upserted.excluded).toEqual({ interrupted: 1 });
   });
 });

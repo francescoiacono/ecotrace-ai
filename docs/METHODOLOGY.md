@@ -20,6 +20,24 @@ This is a historical provider-reported average, not a per-model measurement. The
 
 For N eligible observed requests: energy Wh = N * 0.34; water mL = N * 0.000085 * 3785.411784. Preserve numeric precision internally; round for presentation. This baseline does not establish direct versus indirect water consumption, full lifecycle impact, or current model accuracy. Label clearly. Carbon is unavailable by default for this profile.
 
+## Coverage reporting
+
+Each estimate records an `exclusion` code alongside the existing reason text. The code is the first failed check, in this order:
+
+| Code | Widget label | Condition |
+| --- | --- | --- |
+| `unsupported-provider` | Unsupported provider | Not a ChatGPT observation |
+| `in-progress` | In progress | No end time yet |
+| `interrupted` | Interrupted response | Ended `stopped` |
+| `unconfirmed-completion` | Unconfirmed completion | Ended without confirmed completion, e.g. `unknown` or `submitted` |
+| `insufficient-evidence` | Insufficient evidence | Completed without generation-control evidence |
+| `unsupported-modality` | Unsupported modality (tools or media) | Tool or media activity detected |
+| `unconfirmed-modality` | Text output unconfirmed | No visible text output confirmed |
+
+Totals add `incompatible-method` for an attempt from another profile, version or metric scope. The codes describe existing rules and do not change eligibility. A stopped tool request therefore reports `interrupted`. No unestimated attempt receives a text-based or zero estimate.
+
+Observation coverage is separate from estimation coverage. It counts requests tracked in the conversation in this tab. It also counts recognized request actions that never correlated with a new request: per conversation, plus one tab-level count for pages without a conversation ID. These counts cover only send, edit and retry actions the adapter recognized. They are not an estimate of every missed interaction. Requests outside the tab, before installation or while paused remain unknown and are not shown as zero.
+
 ## Future model-specific profile
 Review on 2026-12-08: EcoLogits models GPU and server use, generation latency, facility overhead and electricity mix. It separates usage from embodied impacts and addresses on-site and electricity-related water. ChatGPT's visible DOM does not establish the backend model, hardware, facility or grid for an attempt. Phase 3 therefore uses none of those model-specific coefficients. Before adopting a model-specific profile, pin the method and data versions, verify deployment mapping and review the methodology’s CC BY-SA 4.0 attribution and sharing requirements. [EcoLogits LLM inference methodology](https://ecologits.ai/latest/methodology/llm_inference/) · [Rincé and Banse, JOSS (2025)](https://doi.org/10.21105/joss.07471) Respect its licence and attribution. Evaluate hardware/model mapping, input/output tokens, utilisation, PUE, on-site and off-site water, electricity carbon intensity and embodied impact. Never assume a closed model's parameter count or infrastructure without an appropriate documented source. Do not silently map a new model to an unrelated one.
 
@@ -33,4 +51,5 @@ Store profile ID/version, publication date, URL, access date, units, scope, appl
 - Five: 1.70 Wh and about 1.609 mL.
 - Zero eligible: the estimated request count is zero. Electricity, water and carbon totals are unavailable.
 - Unsupported, stopped, ambiguous and duplicate records: no unsupported estimate/double count.
+- Exclusion codes follow the check order above; coverage groups count each attempt once by its latest snapshot.
 - Historical profile remains reproducible after coefficient updates; incompatible water/carbon scopes cannot silently aggregate.

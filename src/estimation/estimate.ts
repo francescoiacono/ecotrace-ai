@@ -1,8 +1,9 @@
-import type { ImpactEstimate, Observation } from "../domain/contracts";
+import type { Exclusion, ImpactEstimate, Observation } from "../domain/contracts";
 import { millilitresPerUsGallon, type QueryAverageProfile } from "./profile";
 
-function ineligible(record: Observation) {
-  if (record.provider !== "chatgpt") return "Unsupported provider.";
+// Order matters: the first failed check is the reported exclusion. Messages predate the codes.
+function ineligible(record: Observation): [Exclusion, string] | null {
+  if (record.provider !== "chatgpt") return ["unsupported-provider", "Unsupported provider."];
   if (
     record.status !== "complete" ||
     record.endedAtMs === null ||
@@ -10,11 +11,19 @@ function ineligible(record: Observation) {
     !Number.isFinite(record.endedAtMs) ||
     record.endedAtMs < record.startedAtMs
   )
-    return "Completion was not confirmed.";
+    return [
+      record.endedAtMs === null
+        ? "in-progress"
+        : record.status === "stopped"
+          ? "interrupted"
+          : "unconfirmed-completion",
+      "Completion was not confirmed.",
+    ];
   if (record.evidence !== "generation-control")
-    return "Generation-control evidence is unavailable.";
-  if (record.modality === "unsupported") return "Tool or non-text interaction.";
-  if (record.modality !== "text") return "Text modality is unconfirmed.";
+    return ["insufficient-evidence", "Generation-control evidence is unavailable."];
+  if (record.modality === "unsupported")
+    return ["unsupported-modality", "Tool or non-text interaction."];
+  if (record.modality !== "text") return ["unconfirmed-modality", "Text modality is unconfirmed."];
   return null;
 }
 
@@ -23,9 +32,10 @@ function unavailable<Unit extends string>(unit: Unit, reason: string) {
 }
 
 export function estimate(record: Observation, profile: QueryAverageProfile): ImpactEstimate {
-  const reason = ineligible(record);
+  const [exclusion, reason] = ineligible(record) ?? [null, null];
   return {
     attemptId: record.attemptId,
+    exclusion,
     profileId: profile.id,
     sourceUrl: profile.source.url,
     methodologyVersion: profile.version,
@@ -56,6 +66,8 @@ export interface EstimatedObservation extends Observation {
   impact: ImpactEstimate;
 }
 
+export type CoverageGap = Exclusion | "incompatible-method";
+
 // Prefer the latest terminal snapshot over a replay of an earlier lifecycle event.
 export function conversationTotals(
   records: readonly EstimatedObservation[],
@@ -73,6 +85,7 @@ export function conversationTotals(
     unestimated = 0,
     electricityWh = 0,
     waterMl = 0;
+  const excluded: Partial<Record<CoverageGap, number>> = {};
   for (const record of latest.values()) {
     if (!conversationId || record.conversationId !== conversationId) continue;
     const impact = record.impact;
@@ -89,11 +102,15 @@ export function conversationTotals(
       waterMl += impact.water.value;
     } else {
       unestimated++;
+      // An eligible record from another method or boundary is still left out of these totals.
+      const gap = impact.exclusion ?? "incompatible-method";
+      excluded[gap] = (excluded[gap] ?? 0) + 1;
     }
   }
   return {
     estimated,
     unestimated,
+    excluded,
     electricityWh: estimated ? electricityWh : null,
     waterMl: estimated ? waterMl : null,
     carbonGCo2e: null,

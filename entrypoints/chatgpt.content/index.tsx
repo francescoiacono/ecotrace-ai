@@ -27,31 +27,42 @@ export default defineContentScript({
     const root = createRoot(shadow);
     let paused = false;
     const records = new Map<string, EstimatedObservation>();
+    // Counts only: recognized request actions that never correlated with a new request, keyed by
+    // conversation. The null key holds actions from a page without a conversation ID.
+    const untracked = new Map<string | null, number>();
     const debug = import.meta.env.MODE === "development" ? createDebug(render) : undefined;
-    const adapter = observeChatGPT((record, reply) => {
-      const impact = estimate(record, june2025Baseline);
-      records.set(record.attemptId, { ...record, impact });
-      if (
-        reply &&
-        record.conversationId &&
-        impact.electricity.value !== null &&
-        impact.water.value !== null
-      ) {
-        integration.bind(
-          record.attemptId,
-          reply,
-          record.conversationId,
-          `Est. ${impact.electricity.value.toFixed(2)} Wh · ${impact.water.value.toFixed(2)} mL`,
-        );
-      }
-      const oldest = records.keys().next().value;
-      if (records.size > 20 && oldest) {
-        records.delete(oldest);
-        integration.forget(oldest);
-      }
-      render();
-    }, debug);
+    const adapter = observeChatGPT(
+      (record, reply) => {
+        const impact = estimate(record, june2025Baseline);
+        records.set(record.attemptId, { ...record, impact });
+        if (
+          reply &&
+          record.conversationId &&
+          impact.electricity.value !== null &&
+          impact.water.value !== null
+        ) {
+          integration.bind(
+            record.attemptId,
+            reply,
+            record.conversationId,
+            `Est. ${impact.electricity.value.toFixed(2)} Wh · ${impact.water.value.toFixed(2)} mL`,
+          );
+        }
+        const oldest = records.keys().next().value;
+        if (records.size > 20 && oldest) {
+          records.delete(oldest);
+          integration.forget(oldest);
+        }
+        render();
+      },
+      debug,
+      (id) => {
+        untracked.set(id, (untracked.get(id) ?? 0) + 1);
+        render();
+      },
+    );
     function render() {
+      const current = conversationId(location.pathname);
       root.render(
         <Widget
           key={location.pathname}
@@ -66,8 +77,13 @@ export default defineContentScript({
               <Diagnostics records={[...records.values()]} debug={debug} />
             ) : null
           }
-          conversationId={conversationId(location.pathname)}
+          conversationId={current}
           records={[...records.values()]}
+          unmatched={{
+            conversation: (current && untracked.get(current)) || 0,
+            unidentified: untracked.get(null) ?? 0,
+            any: untracked.size > 0,
+          }}
           paused={paused}
           togglePause={() => {
             paused = !paused;
@@ -77,6 +93,7 @@ export default defineContentScript({
           clear={() => {
             adapter.setPaused(true);
             records.clear();
+            untracked.clear();
             integration.reset();
             adapter.setPaused(paused);
             render();
