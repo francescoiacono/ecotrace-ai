@@ -8,6 +8,9 @@ export interface Observation {
   provider: "chatgpt";
   modelSource: "response" | "selector" | null;
   modelLabel: string | null;
+  // The host's opaque ID for the correlated response, when a stable one was observed. Labels
+  // restored after reload must match it exactly.
+  responseId: string | null;
   startedAtMs: number;
   endedAtMs: number | null;
   evidence: "generation-control" | "visible-submission" | "visible-text-growth";

@@ -22,6 +22,7 @@ import {
   role,
   stopSelector,
   selectedModel,
+  stableMessageId,
   turnSelector,
   userBefore,
   userSelector,
@@ -74,6 +75,7 @@ export function observeChatGPT(
 
   function publish(a: Attempt, completedReply?: HTMLElement) {
     a.published = true;
+    a.record.responseId = a.responseId ? stableMessageId(a.responseId) : null;
     onObservation({ ...a.record }, completedReply);
   }
 
@@ -318,6 +320,7 @@ export function observeChatGPT(
         evidence: "generation-control",
         modelLabel,
         modelSource: modelLabel ? "selector" : null,
+        responseId: null,
         modality:
           source && action === "send" && unsupportedAtSend(source) ? "unsupported" : "unknown",
         visibleInputTokensEstimate: estimateVisibleTokens(input),

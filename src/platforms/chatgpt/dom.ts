@@ -27,6 +27,11 @@ export function messageId(element: HTMLElement) {
   return messageId ?? acceptedPromptId ?? chatgptSearchMessageIds?.split(" ")[0] ?? "";
 }
 
+// A response placeholder seen live on 2026-12-08 carried a "fallback" ID before the real one.
+export function stableMessageId(id: string) {
+  return /^[\w-]{1,128}$/.test(id) && !/^fallback/i.test(id) ? id : null;
+}
+
 // A hidden composer elsewhere in the page can hold its own Stop button.
 export function generating() {
   return [...document.querySelectorAll<HTMLElement>(stopSelector)].some(visible);
