@@ -227,8 +227,8 @@ it("keeps saving after the service worker is stopped", async () => {
   await page.close();
 });
 
-it("reports a storage failure, keeps observing in the tab, and saves once storage recovers", async () => {
-  // A newer schema version than this build knows makes every open fail with VersionError.
+// A newer schema version than this build knows makes every open fail with VersionError.
+async function breakStorage() {
   await (
     await worker()
   ).evaluate(
@@ -241,12 +241,9 @@ it("reports a storage failure, keeps observing in the tab, and saves once storag
         };
       }),
   );
-  const page = await open("/c/failing");
-  await request(page, "Unsaved", "f1");
-  await status(page, "Not saved · storage unavailable");
-  expect(await tracked(page)).toBe(1);
-  expect(await exported(page)).toMatchObject([{ responseId: "f1" }]);
-  // Removing the incompatible database lets the retried write land.
+}
+// Removing the incompatible database lets the extension recreate it.
+async function repairStorage() {
   await (
     await worker()
   ).evaluate(
@@ -255,8 +252,61 @@ it("reports a storage failure, keeps observing in the tab, and saves once storag
         indexedDB.deleteDatabase("ecotrace").onsuccess = () => resolve();
       }),
   );
+}
+
+it("fails closed on unknown settings, separates unsaved data, and saves once storage recovers", async () => {
+  await breakStorage();
+  const page = await open("/c/failing");
+  // The saved pause state cannot be read, so observation does not start by itself.
+  await status(page, "Paused · saved settings unavailable");
+  await settings(page);
+  expect(await page.getByText("Observation stays paused until you resume it.").count()).toBe(1);
+  await page.getByRole("button", { name: "Resume observation" }).click();
+  await request(page, "Unsaved", "f1");
+  await status(page, "1 not saved · storage unavailable");
+  expect(await tracked(page)).toBe(1);
+  expect(await page.locator("#coverage-breakdown").innerText()).toMatch(
+    /Not yet saved, this page only\s+1/,
+  );
+  // The fallback export is named for what it holds.
+  await settings(page);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export metadata" }).click();
+  expect((await download).suggestedFilename()).toBe("ecotrace-unsaved-page-observations.json");
+
+  await repairStorage();
   await status(page, "Tracking locally", 15_000);
   await poll(async () => (await dump()).observations?.length).toBe(1);
+  // The explicit resume was saved, not lost.
+  expect((await dump()).settings).toMatchObject([{ paused: false }]);
+  await page.close();
+});
+
+it("shows a clear as pending while storage fails instead of reporting success", async () => {
+  const page = await open("/c/pending-clear");
+  await request(page, "Kept until storage returns", "p1");
+  const own = async () =>
+    (await dump()).observations!.filter((r: any) => r.conversationId === "pending-clear").length;
+  await poll(own).toBe(1);
+  await breakStorage();
+  await settings(page);
+  await page.getByRole("button", { name: "Clear observations" }).click();
+  await poll(() => page.getByRole("button", { name: "Clearing observations" }).isDisabled()).toBe(
+    true,
+  );
+  expect(
+    await page
+      .getByText("Saved observations will be deleted once extension storage responds.", {
+        exact: false,
+      })
+      .count(),
+  ).toBe(1);
+  await status(page, /Clear pending · storage unavailable|Clearing saved data/);
+  // Still saved: nothing was deleted yet.
+  expect(await own()).toBe(1);
+  await repairStorage();
+  await status(page, "Tracking locally", 15_000);
+  expect(await tracked(page)).toBe(0);
   await page.close();
 });
 

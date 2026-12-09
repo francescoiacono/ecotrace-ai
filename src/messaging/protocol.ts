@@ -10,8 +10,9 @@ export type Request =
   | { type: "snapshot"; conversationId: string | null }
   | { type: "upsert"; revision: number; epoch: number; observation: Observation }
   | { type: "unmatched"; eventId: string; epoch: number; conversationId: string | null }
-  | { type: "preference"; name: Preference; value: boolean }
-  | { type: "clear"; epoch: number }
+  // atMs: when the user made the choice. requestedAtMs: when the user asked for the clear.
+  | { type: "preference"; name: Preference; value: boolean; atMs: number }
+  | { type: "clear"; epoch: number | null; requestedAtMs: number }
   | { type: "export" };
 
 export interface Results {
@@ -133,11 +134,20 @@ export function parseRequest(value: unknown): ({ id: number } & Request) | null 
           }
         : null;
     case "preference":
-      return among("paused", "responseIndicators")(value.name) && typeof value.value === "boolean"
-        ? { id, type: "preference", name: value.name, value: value.value }
+      return among("paused", "responseIndicators")(value.name) &&
+        typeof value.value === "boolean" &&
+        time(value.atMs)
+        ? { id, type: "preference", name: value.name, value: value.value, atMs: value.atMs }
         : null;
     case "clear":
-      return count(value.epoch) ? { id, type: "clear", epoch: value.epoch } : null;
+      return nullable(value.epoch, count) && time(value.requestedAtMs)
+        ? {
+            id,
+            type: "clear",
+            epoch: value.epoch as number | null,
+            requestedAtMs: value.requestedAtMs,
+          }
+        : null;
     case "export":
       return { id, type: "export" };
     default:

@@ -117,12 +117,14 @@ export function startStore({ indexedDB, profile, graceMs = 5_000, now = Date.now
         return result;
       }
       case "clear": {
-        const settings = await run((db) => clearAll(db, message.epoch));
+        const settings = await run((db) => clearAll(db, message.epoch, message.requestedAtMs));
         broadcast(settings);
         return settings;
       }
       case "preference": {
-        const settings = await run((db) => setPreference(db, message.name, message.value));
+        const settings = await run((db) =>
+          setPreference(db, message.name, message.value, message.atMs),
+        );
         broadcast(settings);
         return settings;
       }

@@ -233,21 +233,46 @@ describe("unmatched actions, settings and clearing", () => {
 
   it("treats a replayed clear as done and keeps records saved after it", async () => {
     await upsert(complete, 1);
-    expect((await clearAll(db, 0)).epoch).toBe(1);
+    expect((await clearAll(db, 0, 10)).epoch).toBe(1);
     await upsert(complete, 1, { epoch: 1 });
     // The same clear arrives again after a lost reply.
-    expect((await clearAll(db, 0)).epoch).toBe(1);
+    expect((await clearAll(db, 0, 10)).epoch).toBe(1);
     expect(await exportRecords(db)).toHaveLength(1);
-    expect((await clearAll(db, 1)).epoch).toBe(2);
+    expect((await clearAll(db, 1, 20)).epoch).toBe(2);
     expect(await exportRecords(db)).toEqual([]);
   });
 
+  it("clears from a page that never learned the epoch only if no later clear ran", async () => {
+    await upsert(complete, 1);
+    expect(await clearAll(db, null, 30)).toMatchObject({ epoch: 1, clearedAtMs: 30 });
+    await upsert(complete, 1, { epoch: 1 });
+    // Requested before the clear that already ran: what it meant to delete is gone.
+    expect(await clearAll(db, null, 20)).toMatchObject({ epoch: 1, clearedAtMs: 30 });
+    expect(await exportRecords(db)).toHaveLength(1);
+    expect(await clearAll(db, null, 40)).toMatchObject({ epoch: 2, clearedAtMs: 40 });
+  });
+
+  it("keeps the newest preference choice whatever order writes arrive in", async () => {
+    expect(await setPreference(db, "paused", true, 200)).toMatchObject({ paused: true });
+    expect(await setPreference(db, "paused", false, 100)).toMatchObject({ paused: true });
+    expect(await setPreference(db, "responseIndicators", true, 50)).toMatchObject({
+      paused: true,
+      responseIndicators: true,
+      changedAtMs: { paused: 200, responseIndicators: 50 },
+    });
+  });
+
   it("persists preferences and keeps them across a clear that rejects stale writes", async () => {
-    await setPreference(db, "paused", true);
-    await setPreference(db, "responseIndicators", true);
+    await setPreference(db, "paused", true, 1);
+    await setPreference(db, "responseIndicators", true, 1);
     await upsert(complete, 1);
     await addUnmatched(db, { eventId: event(1), epoch: 0, conversationId: "chat" }, 1);
-    expect(await clearAll(db, 0)).toEqual({ epoch: 1, paused: true, responseIndicators: true });
+    expect(await clearAll(db, 0, 5)).toMatchObject({
+      epoch: 1,
+      clearedAtMs: 5,
+      paused: true,
+      responseIndicators: true,
+    });
     expect(await exportRecords(db)).toEqual([]);
     expect((await readSnapshot(db, "chat")).unmatched.any).toBe(false);
     // Late events from before the clear cannot resurrect anything.
@@ -296,7 +321,9 @@ describe("privacy boundary", () => {
         observation: { ...base, status: "x" },
       }),
     ).toBeNull();
-    expect(parseRequest({ id: 1, type: "preference", name: "theme", value: true })).toBeNull();
+    expect(
+      parseRequest({ id: 1, type: "preference", name: "theme", value: true, atMs: 1 }),
+    ).toBeNull();
     expect(parseRequest({ id: 1, type: "drop-tables" })).toBeNull();
   });
 });

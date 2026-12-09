@@ -53,6 +53,7 @@ export default defineContentScript({
       connect: () => browser.runtime.connect({ name: sessionId }),
       onChanged: (message) => session.changed(message.settings),
       onStorage: (available) => session.storageAvailable(available),
+      onReconnect: () => session.reconnected(),
     });
     const session = createSession({
       store,
@@ -64,12 +65,15 @@ export default defineContentScript({
         integration.enable(next.responseIndicators);
         render();
       },
-      onCleared() {
-        // Cancel an attempt in progress: its record no longer exists anywhere.
-        adapter.setPaused(true);
-        adapter.setPaused(preferences.paused);
+      onCleared(cancelActive) {
+        // Cancel an attempt in progress when its record no longer exists anywhere.
+        if (cancelActive) {
+          adapter.setPaused(true);
+          adapter.setPaused(preferences.paused);
+        }
         integration.reset();
       },
+      onDiscard: (attemptId) => integration.forget(attemptId),
     });
     // Observe nothing until the saved pause state is known.
     adapter.setPaused(true);
@@ -112,6 +116,9 @@ export default defineContentScript({
           records={view.records}
           hasRecords={view.hasRecords}
           storage={view.storage}
+          clearing={view.clearing}
+          settingsKnown={view.settingsKnown}
+          unsaved={view.unsaved}
           exportRecords={session.exportRecords}
           unmatched={view.unmatched}
           paused={preferences.paused}

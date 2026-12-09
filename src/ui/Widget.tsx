@@ -31,7 +31,13 @@ interface WidgetProps {
   // Any saved or pending record in this browser, not only this conversation's.
   hasRecords: boolean;
   storage: "loading" | "ready" | "unavailable";
-  exportRecords: () => Promise<EstimatedObservation[]>;
+  clearing: "idle" | "pending" | "failed";
+  // Whether the saved pause and label settings have been read. If not, observation stays paused.
+  settingsKnown: boolean;
+  // Observed on this page but not yet confirmed saved.
+  unsaved: { conversation: number; total: number };
+  // saved is false when storage was unreachable and only this page's records were available.
+  exportRecords: () => Promise<{ saved: boolean; records: EstimatedObservation[] }>;
   unmatched: Unmatched;
   conversationId: string | null;
   paused: boolean;
@@ -116,9 +122,11 @@ function plural(count: number, noun: string) {
 function Coverage({
   totals,
   unmatched,
+  unsaved,
 }: {
   totals: ReturnType<typeof conversationTotals>;
   unmatched: Unmatched;
+  unsaved: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const count = totals.estimated + totals.unestimated;
@@ -153,6 +161,12 @@ function Coverage({
                 <dt>Requests tracked in this conversation</dt>
                 <dd>{count}</dd>
               </div>
+              {unsaved > 0 && (
+                <div>
+                  <dt>Not yet saved, this page only</dt>
+                  <dd>{unsaved}</dd>
+                </div>
+              )}
               {unmatched.conversation > 0 && (
                 <div>
                   <dt>Recognized actions not matched</dt>
@@ -193,13 +207,13 @@ function Coverage({
   );
 }
 
-function exportMetadata(records: EstimatedObservation[]) {
+function exportMetadata({ saved, records }: { saved: boolean; records: EstimatedObservation[] }) {
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(records, null, 2)], { type: "application/json" }),
   );
   const link = document.createElement("a");
   link.href = url;
-  link.download = "ecotrace-observations.json";
+  link.download = saved ? "ecotrace-observations.json" : "ecotrace-unsaved-page-observations.json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -209,6 +223,9 @@ export function Widget({
   records,
   hasRecords,
   storage,
+  clearing,
+  settingsKnown,
+  unsaved,
   exportRecords,
   unmatched,
   conversationId,
@@ -225,13 +242,23 @@ export function Widget({
   const status =
     storage === "loading"
       ? "Loading saved data"
-      : paused
-        ? "Tracking paused"
-        : storage === "unavailable"
-          ? "Not saved · storage unavailable"
-          : active
-            ? "Response in progress"
-            : "Tracking locally";
+      : clearing === "pending"
+        ? storage === "unavailable"
+          ? "Clear pending · storage unavailable"
+          : "Clearing saved data"
+        : clearing === "failed"
+          ? "Clear failed · saved data remains"
+          : paused
+            ? settingsKnown
+              ? "Tracking paused"
+              : "Paused · saved settings unavailable"
+            : storage === "unavailable"
+              ? unsaved.total > 0
+                ? `${unsaved.total} not saved · storage unavailable`
+                : "New data not saved · storage unavailable"
+              : active
+                ? "Response in progress"
+                : "Tracking locally";
   const details = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -350,10 +377,18 @@ export function Widget({
               <Metric icon={Zap} label="Electricity" value={totals.electricityWh} unit="Wh" />
               <Metric icon={Droplets} label="Water" value={totals.waterMl} unit="mL" />
             </div>
-            <Coverage totals={totals} unmatched={unmatched} />
+            <Coverage
+              totals={totals}
+              unmatched={unmatched}
+              unsaved={storage === "ready" ? 0 : unsaved.conversation}
+            />
             <footer className={spread + " separated"}>
               <output className={row}>
-                <i className={paused || storage !== "ready" ? "dot paused" : "dot"} />
+                <i
+                  className={
+                    paused || storage !== "ready" || clearing !== "idle" ? "dot paused" : "dot"
+                  }
+                />
                 {status}
               </output>
               <button data-destination="about" onClick={() => navigate("about")}>
@@ -406,13 +441,31 @@ export function Widget({
                   Export metadata
                 </button>
               )}
-              {(hasRecords || unmatched.any) && (
-                <button onClick={clear}>
+              {(hasRecords || unmatched.any || clearing !== "idle") && (
+                <button onClick={clear} disabled={clearing === "pending"}>
                   <Trash2 size={14} />
-                  Clear observations
+                  {clearing === "pending" ? "Clearing observations" : "Clear observations"}
                 </button>
               )}
             </div>
+            {clearing === "pending" && (
+              <p className={muted}>
+                Saved observations will be deleted once extension storage responds. Until then they
+                remain saved.
+              </p>
+            )}
+            {clearing === "failed" && (
+              <p className={muted}>
+                Saved observations could not be deleted and remain in extension storage.
+              </p>
+            )}
+            {storage === "unavailable" && (
+              <p className={muted}>
+                Extension storage is unavailable. Observations from this page are kept only until it
+                closes{hasRecords ? ", and export includes only them" : ""}.
+                {!settingsKnown && " Observation stays paused until you resume it."}
+              </p>
+            )}
             {diagnostics}
           </>
         )}

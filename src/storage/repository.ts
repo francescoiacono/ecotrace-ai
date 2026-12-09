@@ -6,12 +6,23 @@ import { request, transaction } from "./database";
 export interface Settings {
   // Incremented by every clear. Writes stamped with an older epoch are rejected.
   epoch: number;
+  // When the user asked for the latest clear. Data a page observed before this, while it did not
+  // know the epoch, belongs to the cleared set.
+  clearedAtMs: number;
   paused: boolean;
   responseIndicators: boolean;
+  // When each preference was last chosen. An older choice arriving late never replaces it.
+  changedAtMs: Record<Preference, number>;
 }
 export type Preference = "paused" | "responseIndicators";
 
-const defaults: Settings = { epoch: 0, paused: false, responseIndicators: false };
+const defaults: Settings = {
+  epoch: 0,
+  clearedAtMs: 0,
+  paused: false,
+  responseIndicators: false,
+  changedAtMs: { paused: 0, responseIndicators: 0 },
+};
 
 // The persisted row: the exported record plus bookkeeping that never leaves the extension.
 interface StoredObservation extends EstimatedObservation {
@@ -65,10 +76,16 @@ function published(record: StoredObservation): EstimatedObservation {
 }
 
 async function settingsIn(store: IDBObjectStore): Promise<Settings> {
-  const row = await request<{ key: string } & Settings>(store.get("settings"));
-  return row
-    ? { epoch: row.epoch, paused: row.paused, responseIndicators: row.responseIndicators }
-    : defaults;
+  const row = await request<({ key: string } & Partial<Settings>) | undefined>(
+    store.get("settings"),
+  );
+  return {
+    epoch: row?.epoch ?? defaults.epoch,
+    clearedAtMs: row?.clearedAtMs ?? defaults.clearedAtMs,
+    paused: row?.paused ?? defaults.paused,
+    responseIndicators: row?.responseIndicators ?? defaults.responseIndicators,
+    changedAtMs: { ...defaults.changedAtMs, ...row?.changedAtMs },
+  };
 }
 
 export function readSettings(database: IDBDatabase) {
@@ -186,9 +203,10 @@ export function exportRecords(database: IDBDatabase) {
 }
 
 // Deletes every observation and unmatched action in one transaction and starts a new epoch.
-// A clear names the epoch it saw. Once that epoch has passed, a replayed or concurrent clear
-// returns the current settings and deletes nothing saved since.
-export function clearAll(database: IDBDatabase, epoch: number) {
+// A clear names the epoch it saw, or null when its page never reached the store, and the time it
+// was requested. Once that epoch has passed, or a later-requested clear has run, a replayed or
+// concurrent clear returns the current settings and deletes nothing saved since.
+export function clearAll(database: IDBDatabase, epoch: number | null, requestedAtMs: number) {
   return transaction(
     database,
     ["observations", "unmatched", "settings"],
@@ -196,8 +214,13 @@ export function clearAll(database: IDBDatabase, epoch: number) {
     async (tx) => {
       const settings = tx.objectStore("settings");
       const current = await settingsIn(settings);
-      if (current.epoch !== epoch) return current;
-      const next = { ...current, epoch: current.epoch + 1 };
+      if (epoch === null ? current.clearedAtMs >= requestedAtMs : current.epoch !== epoch)
+        return current;
+      const next = {
+        ...current,
+        epoch: current.epoch + 1,
+        clearedAtMs: Math.max(current.clearedAtMs, requestedAtMs),
+      };
       await request(tx.objectStore("observations").clear());
       await request(tx.objectStore("unmatched").clear());
       await request(settings.put({ key: "settings", ...next }));
@@ -206,10 +229,23 @@ export function clearAll(database: IDBDatabase, epoch: number) {
   );
 }
 
-export function setPreference(database: IDBDatabase, name: Preference, value: boolean) {
+// Applies a choice only if it was made after the stored one, so a retry from one tab cannot undo a
+// newer choice made in another. Either way the result is the stored settings.
+export function setPreference(
+  database: IDBDatabase,
+  name: Preference,
+  value: boolean,
+  atMs: number,
+) {
   return transaction(database, ["settings"], "readwrite", async (tx) => {
     const settings = tx.objectStore("settings");
-    const next = { ...(await settingsIn(settings)), [name]: value };
+    const current = await settingsIn(settings);
+    if (atMs <= current.changedAtMs[name]) return current;
+    const next = {
+      ...current,
+      [name]: value,
+      changedAtMs: { ...current.changedAtMs, [name]: atMs },
+    };
     await request(settings.put({ key: "settings", ...next }));
     return next;
   });

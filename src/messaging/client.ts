@@ -18,15 +18,18 @@ const writes = new Set<Request["type"]>(["upsert", "unmatched", "preference", "c
 
 // Keeps one port to the background. A stopped worker disconnects it: the client reconnects and
 // resends every unanswered request in its original order. Writes are idempotent, so a resend is
-// safe. A write the store could not save is retried with backoff until it succeeds.
+// safe. A write the store could not save is retried with backoff until it succeeds. Broadcasts
+// sent while disconnected are lost, so every reconnection is reported to refresh state.
 export function connectStore({
   connect,
   onChanged,
   onStorage,
+  onReconnect,
 }: {
   connect: () => ClientPort;
   onChanged: (message: Changed) => void;
   onStorage: (available: boolean) => void;
+  onReconnect: () => void;
 }) {
   const pending = new Map<number, Pending>();
   const failing = new Set<number>();
@@ -35,6 +38,7 @@ export function connectStore({
   let backoff = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
+  let connected = false;
 
   function send(id: number, entry: Pending) {
     try {
@@ -60,6 +64,8 @@ export function connectStore({
       backoff = Math.min(Math.max(backoff * 2, 250), 30_000);
     });
     for (const [id, entry] of pending) send(id, entry);
+    if (connected) onReconnect();
+    connected = true;
   }
 
   function receive(raw: unknown) {
